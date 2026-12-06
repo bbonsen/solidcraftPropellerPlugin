@@ -24,7 +24,9 @@ fn path(pts: &[[f64; 2]], closed: bool) -> String {
 }
 
 fn circle(cx: f64, cy: f64, r: f64) -> String {
-    format!(r#"<circle cx="{cx:.2}" cy="{cy:.2}" r="{r:.2}" fill="none" stroke="currentColor" stroke-width="{STROKE}"/>"#)
+    format!(
+        r#"<circle cx="{cx:.2}" cy="{cy:.2}" r="{r:.2}" fill="none" stroke="currentColor" stroke-width="{STROKE}" stroke-linejoin="round" stroke-linecap="round"/>"#
+    )
 }
 
 /// The blade's outline seen along the axis: (radial, tangential) of each section's extremes.
@@ -115,8 +117,56 @@ fn toroid_icon(marine: bool, params: serde_json::Value) -> String {
     format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">{body}</svg>"#)
 }
 
+/// The plugin's own icon: a three-bladed, skewed propeller (the marine planform) inside three
+/// arcs that show it turning, counter-clockwise as the rotors are drawn (seen from the front).
+fn plugin_icon() -> String {
+    let (rotor, _) = design(Kind::Marine, &json!({"skew": 22, "area_ratio": 1.0, "hub_diameter": 70})).expect("builds");
+    let blade = planform(&rotor);
+    // Blades out to radius 18, leaving a clear ring for the arcs at 24.5; arcs and arrowheads
+    // stay inside 5…59 with their strokes.
+    let scale = 18.0 / rotor.radius;
+    let to_svg = |x: f64, y: f64| [32.0 + x, 32.0 - y];
+    let mut body = String::new();
+    for k in 0..3 {
+        let a = PI / 2.0 + 2.0 * PI * f64::from(k) / 3.0;
+        let (s, c) = a.sin_cos();
+        let pts: Vec<[f64; 2]> = blade.iter().map(|p| to_svg(scale * (p[0] * c - p[1] * s), scale * (p[0] * s + p[1] * c))).collect();
+        let _ = write!(
+            body,
+            r#"<path d="{}" fill="none" stroke="currentColor" stroke-width="{STROKE}" stroke-linejoin="round" stroke-linecap="round"/>"#,
+            path(&pts, false)
+        );
+        // A motion arc in each gap between blades, its arrowhead pointing the way the rotor
+        // turns.
+        let r = 24.5;
+        let (a0, a1) = (a + 0.55, a + 1.6);
+        let arc: Vec<[f64; 2]> = (0..=16)
+            .map(|i| {
+                let t = a0 + (a1 - a0) * f64::from(i) / 16.0;
+                to_svg(r * t.cos(), r * t.sin())
+            })
+            .collect();
+        let tip = arc[arc.len() - 1];
+        // Arrowhead: two short strokes back from the tip, either side of the arc.
+        let (ts, tc) = a1.sin_cos();
+        // A step back along the arc (clockwise), and out and in across it.
+        let back = [ts * 3.2, -tc * 3.2];
+        let out = [tc * 2.4, ts * 2.4];
+        let head = [to_svg(r * tc + back[0] + out[0], r * ts + back[1] + out[1]), tip, to_svg(r * tc + back[0] - out[0], r * ts + back[1] - out[1])];
+        let _ = write!(
+            body,
+            r#"<path d="{} {}" fill="none" stroke="currentColor" stroke-width="{STROKE}" stroke-linejoin="round" stroke-linecap="round"/>"#,
+            path(&arc, false),
+            path(&head, false)
+        );
+    }
+    body.push_str(&circle(32.0, 32.0, scale * rotor.hub_radius));
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">{body}</svg>"#)
+}
+
 fn main() {
     let icons = [
+        ("plugin", plugin_icon()),
         ("propeller", icon(Kind::Propeller, json!({"max_chord": 34, "root_chord": 20, "tip_chord": 14, "hub_diameter": 30}), 2, false)),
         ("marine", icon(Kind::Marine, json!({"skew": 30}), 3, false)),
         ("wind-turbine", icon(Kind::WindTurbine, json!({"design_cl": 0.5, "hub_diameter": 160}), 3, false)),

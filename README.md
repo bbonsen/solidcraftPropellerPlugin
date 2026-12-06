@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="icons/plugin-dark.png">
+  <img src="icons/plugin-light.png" alt="The Propellers icon: a three-bladed propeller turning" width="96" align="right">
+</picture>
+
 # Propellers: a SolidCraft plugin
 
 Makes propellers and rotors in SolidCraft. It adds six commands to the Plugins group on the
@@ -47,12 +52,27 @@ To upgrade an earlier version by script, add `"replace": true`.
 | `toroidal-marine` | Toroidal marine propeller | Toroidal marine |
 
 As with the [Gears](https://github.com/bbonsen/solidcraftGearsPlugin) plugin, each entry's
-`menu` slot names the command and its `ribbon` slot gives the button's label. SolidCraft does
-not take plugin icons yet; `icons/` holds one per command for when it does, drawn from the
-plugin's own blade planforms (`cargo run --example icons`), in the same style as the Gears
-icons: a 64 × 64 view box, 2.55-unit round lines and only `currentColor`.
+`menu` slot names the command and its `ribbon` slot gives the button's label.
 
-![The four command icons at 96 px and at 24 px in light and dark themes](icons/contact-sheet.png)
+### Icons
+
+Each command has its own icon, named in its `input_schema` with `x-solidcraft-icon` and shipped
+in the package's `icons/` folder. SolidCraft versions that draw plugin icons show them on the
+ribbon buttons, in the Plugins menu and in each dialog's header; older ones, 0.43.0 included,
+ignore the key and show the generic plugin icon.
+
+![The six command icons at 96 px and at 24 px in light and dark themes](icons/contact-sheet.png)
+
+The plugin's own icon, `icons/plugin.svg`, is a three-bladed skewed propeller in three arcs that
+show it turning. SolidCraft has no manifest field for a plugin-wide icon; the closest is a
+`ribbon_groups` entry, which gathers commands under one ribbon button with an icon. The package
+ships the icon but does not declare a group, because SolidCraft 0.43.0 refuses manifests with
+fields it does not know. It is there for a later version that requires a newer SolidCraft.
+
+The icons are drawn from the plugin's own geometry (`cargo run --example icons`): the real blade
+planforms and toroidal loops seen along the axis. They follow SolidCraft's icon rules: a 64 × 64
+view box, artwork inside 5…59, absolute `M`/`L` paths and circles only, 2.55-unit lines with
+round joins and caps, and only `currentColor`, so they follow the light and dark themes.
 
 ## Where the rotor lies
 

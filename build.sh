@@ -7,12 +7,16 @@ cargo test --quiet
 cargo build --release --target wasm32-unknown-unknown
 wasm-tools component new target/wasm32-unknown-unknown/release/propellers.wasm -o package/propellers.wasm
 wasm-tools validate package/propellers.wasm
+mkdir -p package/icons
+cp icons/*.svg package/icons/
 rm -f propellers-0.2.0.zip
 python3 - <<'PY'
-import zipfile
+import glob, os, zipfile
 with zipfile.ZipFile("propellers-0.2.0.zip", "w", zipfile.ZIP_DEFLATED) as z:
     for f in ("plugin.json", "propellers.wasm"):
         z.write(f"package/{f}", f"propellers-0.2.0/{f}")
     z.write("LICENSE", "propellers-0.2.0/LICENSE")
+    for svg in sorted(glob.glob("package/icons/*.svg")):
+        z.write(svg, "propellers-0.2.0/icons/" + os.path.basename(svg))
 PY
 echo "built propellers-0.2.0.zip"
