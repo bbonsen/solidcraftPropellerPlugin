@@ -1,0 +1,19 @@
+{
+  "entry": "propeller",
+  "description": "A 10 \u00d7 4.5 inch two-bladed drone propeller.",
+  "params": {
+    "type": "propeller"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "type": "propeller",
+        "blades": 2,
+        "diameter_mm": 254.0
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

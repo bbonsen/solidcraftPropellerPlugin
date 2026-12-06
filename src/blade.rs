@@ -171,6 +171,12 @@ pub fn pitch_of(beta: f64, r: f64) -> f64 {
 
 /// `n` radii from `a` to `b`, closer together towards `b` (the tip), where the blade changes
 /// fastest.
+/// `n` radii from `a` to `b`, closer together at both ends: at the root, where a shank blends
+/// into the airfoil, and at the tip.
+pub fn radii_both(a: f64, b: f64, n: usize) -> Vec<f64> {
+    (0..n).map(|k| a + (b - a) * 0.5 * (1.0 - (PI * k as f64 / (n - 1) as f64).cos())).collect()
+}
+
 pub fn radii(a: f64, b: f64, n: usize) -> Vec<f64> {
     (0..n).map(|k| a + (b - a) * (0.5 * PI * k as f64 / (n - 1) as f64).sin()).collect()
 }

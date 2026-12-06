@@ -1,78 +1,90 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="icons/plugin-dark.png">
-  <img src="icons/plugin-light.png" alt="The Propellers icon: a three-bladed propeller turning" width="96" align="right">
+  <img src="icons/plugin-light.png" alt="The Propellers icon: a three-bladed propeller and its hub" width="96" align="right">
 </picture>
 
 # Propellers: a SolidCraft plugin
 
-Makes propellers and rotors in SolidCraft. It adds six commands to the Plugins group on the
-Model tab and to the Plugins menu. You fill in a form; the plugin works out each blade's
-airfoil sections from the radius out to the tip, then builds the rotor with ordinary SolidCraft
-commands:
+Makes propellers and rotors in SolidCraft. It adds one **Propeller** button to the Model tab
+(and the Plugins menu). Its dialog starts with a **Type** drop-down, with a picture of each type,
+and shows only the fields that type uses, each with that type's default:
 
-| Entry | For | Builds it as |
+| Type | For | Builds it as |
 |---|---|---|
-| `propeller` | Drones, RC models, light aircraft | A hub, extruded; one blade, lofted through its airfoil sections onto a root pad; a circular pattern for the other blades |
-| `marine` | Outboard and inboard engines, boats, ROV thrusters | The same, with Wageningen B-series blade outline and thickness, skew and rake |
-| `wind-turbine` | Small horizontal-axis wind turbines | The same, with blades shaped by Schmitz's optimum and a round root; or one blade on its own |
-| `ducted-fan` | EDF units, cooling and blower fans | The same, with many blades, plus a duct ring around the tips as its own body |
-| `toroidal` | Quiet drone and fan propellers | Closed loops instead of blades: one loop lofted between two root pads, patterned |
-| `toroidal-marine` | Outboards, boats and thrusters with looped blades | The same, with wider loops sized for water |
+| Propeller | Drones, RC models, light aircraft | A hub, extruded; one blade, lofted through its airfoil sections from a flat on the hub; a circular pattern for the other blades |
+| Marine propeller | Outboard and inboard engines, boats, ROV thrusters | The same, with Wageningen B-series blade outline and thickness, skew and rake |
+| Toroidal propeller | Quiet drone and fan propellers | Closed loops instead of blades: one loop lofted between two pockets in the hub, patterned |
+| Toroidal marine propeller | Outboards, boats and thrusters with looped blades | The same, with wider loops sized for water |
+| Ducted fan | EDF units, cooling and blower fans | Many blades, plus a duct ring around the tips as its own body |
+| Wind turbine rotor | Small horizontal-axis wind turbines | Blades shaped by Schmitz's optimum with a round root; or one blade on its own |
 
 The result is ordinary editable features (sketches, extrudes, a loft and a circular pattern), so
 you can modify it later: change the pattern's count, say, or edit a section sketch. The whole
-run is a single undo step. The plugin needs no file, network or settings access.
+run is a single undo step, shown with a progress bar in the operations panel while it builds,
+and you can cancel it there. The plugin needs no file, network or settings access.
 
 ![A drone propeller, a marine propeller, a wind turbine rotor and a ducted fan](preview.png)
 
 ## Install
 
-**Requires SolidCraft 0.43.0 or later.**
+**Requires SolidCraft 0.55.0 or later.** (Versions up to 0.2.0 of this plugin ran on 0.43.0 and
+had one command per type.)
 
-Download `propellers-0.2.0.zip` from the
+Download `propellers-0.3.0.zip` from the
 [latest release](https://github.com/bbonsen/solidcraftPropellerPlugin/releases/latest). In
 SolidCraft (desktop), open **Preferences > Plugins > Install plugin…** and pick it. It asks for
 no permissions. You can also install it from a script:
 
 ```json
-[{"command":"plugin.install","params":{"path":"propellers-0.2.0.zip"}}]
+[{"command":"plugin.install","params":{"path":"propellers-0.3.0.zip"}}]
 ```
 
 To upgrade an earlier version by script, add `"replace": true`.
 
-## Command names
+## The button and the dialog
 
-| Entry | Title | Ribbon label |
-|---|---|---|
-| `propeller` | Propeller | Propeller |
-| `marine` | Marine propeller | Marine |
-| `wind-turbine` | Wind turbine rotor | Wind turbine |
-| `ducted-fan` | Ducted fan | Ducted fan |
-| `toroidal` | Toroidal propeller | Toroidal |
-| `toroidal-marine` | Toroidal marine propeller | Toroidal marine |
+The plugin has one entry, `propeller`, placed in the Model tab (a `ribbon` slot named `Model`).
+SolidCraft shows it there in a group named for the plugin, with the plugin's icon, and in the
+Plugins menu. The dialog is declared with SolidCraft's form annotations:
 
-As with the [Gears](https://github.com/bbonsen/solidcraftGearsPlugin) plugin, each entry's
-`menu` slot names the command and its `ribbon` slot gives the button's label.
+- **Type** is a drop-down of the six types, each with its picture (`x-solidcraft-icon` on each
+  option).
+- Every other field shows only for the types that use it (`x-solidcraft-visible-when`), so a
+  marine propeller asks for area ratio, skew and rake, and a wind turbine for its tip speed
+  ratio. The duct's fields show only while **Duct** is on, and the hub's are hidden when a wind
+  turbine builds one blade on its own.
+- Each field's default follows the type (`x-solidcraft-defaults`): a 254 mm drone propeller, a
+  250 mm marine one, a 64 mm fan, a 1 m turbine. A value you type yourself stays when you change
+  the type, as SolidCraft does for conditional defaults.
+- Fields are grouped under headings that fold away: What to build, Size, Design point, Blade
+  shape, Duct, Hub, Reply and Detail.
+- The entry runs as a **job** (`"job": true`): it has a progress bar and a Cancel button in the
+  operations panel, and no live preview, which would rebuild the whole rotor on every change.
+
+Scripts and agents call the same entry with a `type`:
+
+```json
+{"command":"plugin.run","params":{"path":"…/propellers","approval":"…","entry":"propeller",
+  "params":{"type":"marine","blades":4,"diameter":330,"pitch":483}}}
+```
+
+A field left out takes that type's default; a field another type uses is dropped, as SolidCraft
+drops hidden fields before the run. `tools/manifest.py` writes `package/plugin.json`, and a unit
+test checks that every type's dialog defaults build exactly what the plugin builds on its own.
 
 ### Icons
 
-Each command has its own icon, named in its `input_schema` with `x-solidcraft-icon` and shipped
-in the package's `icons/` folder. SolidCraft versions that draw plugin icons show them on the
-ribbon buttons, in the Plugins menu and in each dialog's header; older ones, 0.43.0 included,
-ignore the key and show the generic plugin icon.
+The plugin's icon, on its button and dialog, is a three-bladed propeller seen from the front: broad
+swept blades, tinted and outlined, round a hub with its bore. Each type's picture in the
+drop-down is that rotor seen along its axis.
 
-![The six command icons at 96 px and at 24 px in light and dark themes](icons/contact-sheet.png)
-
-The plugin's own icon, `icons/plugin.svg`, is a three-bladed skewed propeller in three arcs that
-show it turning. SolidCraft has no manifest field for a plugin-wide icon; the closest is a
-`ribbon_groups` entry, which gathers commands under one ribbon button with an icon. The package
-ships the icon but does not declare a group, because SolidCraft 0.43.0 refuses manifests with
-fields it does not know. It is there for a later version that requires a newer SolidCraft.
+![The type pictures at 96 px and at 24 px in light and dark themes](icons/contact-sheet.png)
 
 The icons are drawn from the plugin's own geometry (`cargo run --example icons`): the real blade
 planforms and toroidal loops seen along the axis. They follow SolidCraft's icon rules: a 64 × 64
-view box, artwork inside 5…59, absolute `M`/`L` paths and circles only, 2.55-unit lines with
-round joins and caps, and only `currentColor`, so they follow the light and dark themes.
+view box, artwork inside 5…59, absolute `M`/`L` paths, circles, a group with opacity and a mask
+only, 2.55-unit lines with round joins and caps, and only `currentColor`, so they follow the
+light and dark themes. `solidcraft-cli plugin check` checks them.
 
 ## Where the rotor lies
 
@@ -83,23 +95,26 @@ round joins and caps, and only `currentColor`, so they follow the light and dark
 - The hub is a cylinder centred on the blade roots along Z; the reply gives its extent
   (`hub_z_mm`) and the blades' (`axial_extent_mm`).
 
-## Inputs common to every entry
+## Fields every type has
 
 | Field | Meaning |
 |---|---|
-| `blades` | Number of blades |
+| `type` | `propeller` (the default), `marine`, `toroidal`, `toroidal-marine`, `ducted-fan` or `wind-turbine` |
 | `diameter` | Tip diameter, mm |
-| `hub_diameter` | 0 picks a size for the kind of rotor |
+| `hub_diameter` | 0 picks a size for the type |
 | `hub_length` | 0 makes the hub just long enough to hold the blade roots, with a small margin |
 | `bore` | Centre hole diameter, mm. 0 means no hole |
-| `rotation` | Which way it turns (see each entry) |
+| `rotation` | Which way it turns: `ccw` or `cw` seen from the front (+Z), or `right` or `left` hand for the marine types |
 | `trailing_edge` | The thinnest the trailing edge may be, mm. Real trailing edges are nearly sharp; 3D printing and casting need some thickness |
-| `sections` | Airfoil sections per blade, 4–40. More follow the blade's shape more closely; the loft gets heavier |
+| `sections` | Airfoil sections per blade (or round a loop), 4–45. More follow the blade's shape more closely; the loft gets heavier |
 | `section_points` | Points on each side of a section, 6–60 |
+| `section_curve` | `polyline` (the default) or `spline`: see below |
 
-Not on the forms, for scripts: `section_curve` is `spline` (the default: one fit-point spline
-round the leading edge and a straight line across the trailing edge, so each blade has smooth
-faces) or `polyline` (a closed polyline: many narrow faces, but the lightest for the kernel).
+**Section outline.** Each section is drawn as a closed polyline by default. SolidCraft 0.55's
+kernel lofts these quickly and reliably, and with the default 16 points a side the blade's faces
+look smooth. `spline` draws one fit-point spline round the leading edge and a line across the
+trailing edge: the smoothest faces, but in SolidCraft 0.55 and later it lofts many times more
+slowly, and some designs fail with it.
 
 ### How a blade is drawn
 
@@ -109,20 +124,21 @@ angle, so the result is what a propeller designer would call "planar sections". 
 are lofted into one blade, and the tip ends in a short flat face at the tip chord.
 
 At the root, the blade starts as a rounded oval shank (the turbine's is round) and blends into
-the airfoil over the first eighth or so of the span, as real blades do. The shank stands on a
-**root pad**: a small rectangular block from inside the hub to just outside its wall, whose flat
-outer face the loft starts on. The pad is there for SolidCraft's kernel: a lofted root crossing
-the hub's cylinder is an intersection it often refuses ("extremely small radius of curvature"),
-while flat faces crossing it are reliable. The pads stand a few millimetres proud of the hub.
+the airfoil over the first eighth or so of the span, as real blades do. The shank grows out of a
+**flat** cut into the hub, like the flat on a motor shaft: the blade's loft starts on that flat
+face, a little inside the hub's radius, so nothing stands proud of the hub. The flat is there
+for SolidCraft's kernel: a lofted root crossing the hub's cylinder is an intersection it often
+refuses ("extremely small radius of curvature"), while a loft starting on a plane is reliable.
+The flat is only as wide as the root needs, a little over the shank's width.
 
-The first blade points along +X; a circular pattern of its pad and its loft about Z makes the
+The first blade points along +X; a circular pattern of its flat and its loft about Z makes the
 others and joins them to the hub.
 
 The sections are placed on planes rather than wrapped on cylinders; for a narrow blade the
 difference is tiny. For very wide blades close to the hub (a marine propeller with a high area
 ratio), the true cylindrical section would curve slightly round the hub.
 
-## Propeller (entry `propeller`)
+## Propeller (type `propeller`)
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -142,7 +158,7 @@ The blade angle at each radius r is atan(pitch / 2πr), which gives the same geo
 along the blade. The reply checks it at 0.75 R, where propellers are usually measured
 (`pitch_at_75_mm`).
 
-## Marine propeller (entry `marine`)
+## Marine propeller (type `marine`)
 
 ![A three-bladed marine propeller](preview-marine.png)
 
@@ -166,7 +182,7 @@ stops at 0.99 R with a short flat tip. Sections are stacked at mid-chord. Pitch 
 The B-series tip is very thin; sections are kept at least 5% thick, since a sharper leading edge
 is more than the kernel's checks (or a printer) will take.
 
-## Wind turbine rotor (entry `wind-turbine`)
+## Wind turbine rotor (type `wind-turbine`)
 
 ![A three-bladed wind turbine rotor](preview-wind-turbine.png)
 
@@ -193,7 +209,7 @@ outer blade of a real turbine. Inside `root_transition`, the blade keeps the tra
 section's chord and angle and blends smoothly from the airfoil into a round root, which buries
 itself in the hub. The reply gives the design rpm, ω = λ·V/R, at `wind_speed`.
 
-## Ducted fan (entry `ducted-fan`)
+## Ducted fan (type `ducted-fan`)
 
 ![A seven-bladed ducted fan in its duct](preview-ducted-fan.png)
 
@@ -217,7 +233,7 @@ itself in the hub. The reply gives the design rpm, ω = λ·V/R, at `wind_speed`
 Fans default to 8 sections of 10 points a side: their blades are short, and it keeps the run
 quick.
 
-## Toroidal propellers (entries `toroidal` and `toroidal-marine`)
+## Toroidal propellers (types `toroidal` and `toroidal-marine`)
 
 ![A toroidal air propeller and a toroidal marine propeller](preview-toroidal.png)
 
@@ -232,7 +248,7 @@ sold for boats as well.
 | `loops` | 3 | 3 | 2–8 (air), 2–6 (marine) |
 | `diameter` | 254 | 250 | mm, across the loops' outer edges |
 | `pitch` | 114.3 | 250 | Geometric pitch, mm |
-| `rotation` | ccw | right | As for `propeller` and `marine` respectively |
+| `rotation` | ccw | right | As for the propeller and marine types respectively |
 | `spread` | 0.55 | 0.6 | The angle between a loop's two roots, as a fraction of the spacing between loops (0.2–0.9). Wider makes rounder loops |
 | `axial_offset` | 0 | 0 | Axial distance between a loop's two roots, mm. 0 = the root chord |
 | `root_chord` | 0 | 0 | mm. 0 = 10% (air) or 15% (marine) of the diameter |
@@ -242,7 +258,7 @@ sold for boats as well.
 | `bore` | 5 | 0 | mm |
 | `sections` | 25 | 25 | Sections round the loop, 9–45 |
 
-`hub_length`, `trailing_edge` and `section_points` work as for the other entries.
+`hub_length`, `trailing_edge`, `section_points` and `section_curve` work as for the other types.
 
 How the loop is drawn:
 
@@ -258,11 +274,12 @@ How the loop is drawn:
   two faces swap sides: the face on top of the leading arm is underneath on the trailing arm. A
   cambered airfoil would be cambered the wrong way on one of them, so the loop has no `camber`
   input.
-- **Both roots stand on root pads**, like the other entries' blades, and the loop is one loft
-  joined to the hub between them. A circular pattern of the two pads and the loop makes the
-  other loops.
+- **Both roots stand in pockets** cut into the hub: shallow rectangular recesses a little
+  bigger than the root, whose floors the loop's ends start on, so nothing stands proud of the
+  hub. The loop is one loft joined to the hub between them. A circular pattern of the two
+  pockets and the loop makes the other loops.
 
-The entry refuses a design whose loop roots would cross: a loop's own two roots (make `spread`
+The plugin refuses a design whose loop roots would cross: a loop's own two roots (make `spread`
 or `axial_offset` larger, or the root chord smaller) or neighbouring loops' roots (make `spread`
 smaller or use fewer loops). It does not optimise the loop's shape aerodynamically; the
 published designs differ in sweep, loop shape and section, so treat the result as a starting
@@ -270,7 +287,7 @@ point to tune and test.
 
 ## The reply
 
-Every entry returns the bodies it made, the diameter, hub and bore sizes, the pitch and blade
+Every run returns the type and the bodies it made, the diameter, hub and bore sizes, the pitch and blade
 angle at 0.75 R, the blade area ratio (expanded blade area over disc area), and a table of every
 section: radius, chord, blade angle and thickness. Each kind adds its own figures (pitch in
 inches, tip speed, design rpm and so on) and notes on rotation. A `warnings` list says when
@@ -281,45 +298,42 @@ neighbouring blade roots overlap at the hub.
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install wasm-tools
-./build.sh          # tests, builds the component, writes propellers-0.2.0.zip
+./build.sh          # unit tests, manifest, component, icons: writes propellers-0.3.0.zip
 ```
 
-`host-check/` runs the packaged component inside SolidCraft's real plugin runtime crate
-(`craft-plugin-wasm`), using a host that records each command call. It expects a SolidCraft
-checkout next to this repository:
+`package/tests/` holds test cases for SolidCraft's own plugin test, which installs the package
+in a scratch folder and runs each case through `plugin.run` against the real kernel. With a
+SolidCraft 0.55 or later checkout built (`cargo build --release -p solidcraft-cli`), copy
+`package/` to a folder named `propellers` (the plugin's id) and run:
 
 ```bash
-git clone --depth 1 https://github.com/tangency-labs/solidcraft ../solidcraft
-cd host-check && cargo run --release
+solidcraft-cli plugin check propellers-0.3.0.zip
+solidcraft-cli plugin test path/to/propellers
 ```
 
-`cargo run --example script -- marine '{"blades": 4}' > marine.json` prints the commands an
-entry would run as a SolidCraft command script, which `solidcraft-cli run` and
+`cargo run --example script -- marine '{"blades": 4}' > marine.json` prints the commands a type
+would run as a SolidCraft command script, which `solidcraft-cli run` and
 `solidcraft-cli snapshot` take directly. The preview pictures were made that way.
 
-`wit/plugin.wit` is copied unchanged from SolidCraft (`crates/craft-plugin/wit/plugin.wit`,
-MIT OR Apache-2.0).
+`wit/plugin.wit` is copied unchanged from SolidCraft 0.55.0 (`crates/craft-plugin/wit/plugin.wit`,
+`craft:plugin@0.2.0`, MIT OR Apache-2.0).
 
 ## Status
 
-Tested against SolidCraft 0.43.0's own code, but not yet in the desktop app:
+Tested with SolidCraft's own headless CLI and kernel, but not yet in the desktop app:
 
-- `host-check` runs the packaged component in SolidCraft's plugin runtime (`craft-plugin-wasm`):
-  every entry commits, bad inputs are refused before any command, and the largest settings stay
-  within the runtime's limit of 256 host calls per run.
-- The packaged plugin was installed (`plugin.install`, dry run) and run (`plugin.run`) by
-  SolidCraft's headless CLI against its real kernel: every entry's defaults build closed,
-  single-shell solids in 3–6 s.
-- 48 randomly chosen designs (12 of each bladed kind, across blade counts, sizes, pitches, area
-  ratios, skew, rake, tip speed ratios, rotations, bores and ducts) all build as closed,
-  single-shell solids, each in 1–7 s.
-- 48 randomly chosen toroidal designs (24 air, 24 marine, across loop counts, sizes, pitches,
-  spreads, offsets, thicknesses and rotations): 43 build as closed, single-shell solids in 3–10 s,
-  and 5 are refused before any command because their loop roots would cross.
+- `solidcraft-cli plugin check` (SolidCraft 0.57.0) finds no problems in the package: the manifest,
+  the dialog's conditions and defaults, the icons and the component.
+- `solidcraft-cli plugin test` (0.57.0) passes all 13 cases in `package/tests/`: every type's
+  defaults, variants (rotation, a 13 × 19 outboard prop, a twelve-bladed fan without its duct, one
+  turbine blade, spline outlines) and two refusals.
+- 60 random designs, 10 of each type, run through `plugin test` (0.57.0): 58 build as expected.
+  One was refused, correctly, because its loop roots would cross. One thick-rooted marine
+  propeller folded its loft at 12 sections; marine propellers now default to 16, which builds it.
+- A unit test checks that each type's dialog defaults build exactly what the plugin builds when
+  a script leaves the fields out.
 
-A run must finish within SolidCraft's 30 s plugin deadline, which includes the kernel's work. If a
-large or many-bladed rotor runs out of time on a slow computer, lower `sections` or
-`section_points`.
+Runs take 1–4 s each. As a job, a run has no 30 s limit on the kernel's work.
 
 ## License
 

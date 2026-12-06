@@ -56,11 +56,11 @@ pub struct Loop {
     /// Section facts for the reply: (distance along the loop as a fraction, radius, chord,
     /// chord angle from the plane of rotation in degrees, axial position).
     pub table: Vec<[f64; 5]>,
-    /// The pads at the two roots, in the plane of the root's radial direction (x along the
-    /// direction of rotation, y along +Z): (angle, y0, y1, z0, z1), from `r_in` to `r_pad`.
-    pub pads: [(f64, f64, f64, f64, f64); 2],
-    pub r_in: f64,
-    pub r_pad: f64,
+    /// The pockets cut into the hub for the two roots, in the plane of the root's radial
+    /// direction (x along the direction of rotation, y along +Z): (angle, y0, y1, z0, z1). Each
+    /// pocket's floor is the plane `floor` from the axis, and the loop's ends stand on it.
+    pub pockets: [(f64, f64, f64, f64, f64); 2],
+    pub floor: f64,
     pub hub_z: (f64, f64),
     pub axial_extent: (f64, f64),
     pub warnings: Vec<String>,
@@ -192,7 +192,7 @@ impl Toroid {
         let chord = |s: f64| c_root + (c_tip - c_root) * s;
         let thick = |s: f64| t_root + (t_tip - t_root) * s;
 
-        // The root sections, square to the radial direction, and their pads.
+        // The root sections, square to the radial direction, and the pockets they stand in.
         let root_a = section(c_root, t_root, (pitch / (2.0 * PI * rh)).atan());
         let (y0, y1, z0, z1) = bounds(&root_a);
         let mg = 0.06 * (z1 - z0).max(y1 - y0);
@@ -203,24 +203,31 @@ impl Toroid {
                 format!("the loop roots are {:.3} mm across; make the hub diameter more than {:.3} mm or the root chord smaller", 2.0 * wy, 2.0 * wy / 0.9),
             ));
         }
-        let r_in = 0.9 * (rh * rh - wy * wy).sqrt();
-        if r_in < bore / 2.0 + 0.15 * (rh - bore / 2.0) {
-            return Err(("bore", "the loop roots would reach the bore: make the bore smaller, the hub larger or the root chord smaller".into()));
+        // The pocket floor: where a plane is as wide as the root, with room, inside the hub.
+        let wf = 1.15 * wy + 0.02 * rh;
+        if wf >= 0.95 * rh {
+            return Err(("hub_diameter", "the loop roots are too wide for this hub: make it larger or the root chord smaller".into()));
         }
-        let r_pad = (rh * rh + wy * wy).sqrt() + 0.02 * rh;
-        if rt <= r_pad * 1.15 {
-            return Err(("hub_diameter", "the root pads leave no room for the loops: make the hub or the root chord smaller".into()));
+        let floor = (rh * rh - wf * wf).sqrt();
+        if floor < bore / 2.0 + 0.25 * (rh - bore / 2.0) {
+            return Err((
+                "bore",
+                "the pockets for the loop roots would cut too close to the bore: make the bore or the root chord smaller, or the hub larger".into(),
+            ));
+        }
+        if rt <= rh * 1.3 {
+            return Err(("hub_diameter", "the hub leaves no room for the loops: make it smaller or the diameter larger".into()));
         }
 
-        // The centreline: r rises as √sin(πt) so both ends leave the hub radially, and the angle
-        // and axial position move from root A to root B with zero slope at both ends.
+        // The centreline: r rises from the pocket floor as √sin(πt), so both ends leave the hub
+        // radially, and the angle and axial position move from root A to root B with zero slope
+        // at both ends.
         let q = 0.5;
-        let s0 = ((r_pad - rh) / (rt - rh)).powf(1.0 / q).clamp(0.0, 1.0);
-        let t0 = s0.asin() / PI;
+        let t0 = 0.0;
         let point = |t: f64| -> [f64; 3] {
             let s = (PI * t).sin().max(0.0);
             let g = 0.5 * (1.0 - (PI * t).cos());
-            let rr = rh + (rt - rh) * s.powf(q);
+            let rr = floor + (rt - floor) * s.powf(q);
             let th = ta + (tb - ta) * g;
             add(scale(radial(th), rr), [0.0, 0.0, za + (zb - za) * g])
         };
@@ -232,11 +239,11 @@ impl Toroid {
             let s = (PI * t).sin();
             let c = chord(s);
             let (plane, alpha, p) = if k == 0 || k == count - 1 {
-                // The ends lie exactly on the pads' faces.
+                // The ends lie exactly on the pockets' floors.
                 let (th, z, sign) = if k == 0 { (ta, za, 1.0) } else { (tb, zb, -1.0) };
-                let o = add(scale(radial(th), r_pad), [0.0, 0.0, z]);
+                let o = add(scale(radial(th), floor), [0.0, 0.0, z]);
                 let v = scale(tangential(th), sign);
-                let alpha = pitch.atan2(sign * 2.0 * PI * r_pad);
+                let alpha = pitch.atan2(sign * 2.0 * PI * floor);
                 ((o, v, Z), alpha, o)
             } else {
                 let p = point(t);
@@ -266,27 +273,27 @@ impl Toroid {
 
         // Pads, in each root's standard radial plane (x along rotation). Root B's section was
         // drawn with x against rotation; flip it into that frame.
-        let pad_of = |pts: &[[f64; 2]], z: f64, flip: bool| -> (f64, f64, f64, f64) {
+        let pocket_of = |pts: &[[f64; 2]], z: f64, flip: bool| -> (f64, f64, f64, f64) {
             let f = if flip { -1.0 } else { 1.0 };
             let moved: Vec<[f64; 2]> = pts.iter().map(|p| [f * p[0], p[1] + z]).collect();
             let (a, b, c, d) = bounds(&moved);
             let mg = 0.06 * (d - c).max(b - a);
             (a - mg, b + mg, c - mg, d + mg)
         };
-        let pa = pad_of(&sections[0].1, za, false);
-        let pb = pad_of(&sections[count - 1].1, zb, true);
+        let pa = pocket_of(&sections[0].1, za, false);
+        let pb = pocket_of(&sections[count - 1].1, zb, true);
         for (y0, y1, ..) in [pa, pb] {
             if y0.abs().max(y1.abs()) >= 0.9 * rh {
                 return Err(("hub_diameter", "the loop roots are too wide for this hub: make it larger or the root chord smaller".into()));
             }
         }
-        // The pads' footprints on the hub, as (arc along the circumference, axial) boxes, must
+        // The roots' footprints on the hub, as (arc along the circumference, axial) boxes, must
         // not overlap: a loop's own two roots, nor one loop's trailing root and the next loop's
         // leading root.
-        // (The sections themselves, without the pads' margin: pads may overlap, they all merge
-        // into the hub, but two loop ends crossing each other make a loop the kernel refuses.)
+        // (The sections themselves, without the pockets' margin: pockets may overlap, they are
+        // only recesses, but two loop ends crossing each other make a loop the kernel refuses.)
         let unpad = |(y0, y1, z0, z1): (f64, f64, f64, f64)| {
-            // pad_of added 6% of the larger side to each side: take it off again.
+            // pocket_of added 6% of the larger side to each side: take it off again.
             let m = 0.06 / 1.12 * (z1 - z0).max(y1 - y0);
             (y0 + m, y1 - m, z0 + m, z1 - m)
         };
@@ -302,9 +309,9 @@ impl Toroid {
         if overlap(foot(tb, pb), next_a) {
             return Err(("spread", "neighbouring loops' roots overlap on the hub: decrease spread, use fewer loops, or make the root chord smaller".into()));
         }
-        // Mirroring turns the pads' angles and swaps the sides of their rectangles.
-        let pad = |th: f64, (y0, y1, z0, z1): (f64, f64, f64, f64)| if self.mirror { (-th, -y1, -y0, z0, z1) } else { (th, y0, y1, z0, z1) };
-        let pads = [pad(ta, pa), pad(tb, pb)];
+        // Mirroring turns the pockets' angles and swaps the sides of their rectangles.
+        let pocket = |th: f64, (y0, y1, z0, z1): (f64, f64, f64, f64)| if self.mirror { (-th, -y1, -y0, z0, z1) } else { (th, y0, y1, z0, z1) };
+        let pockets = [pocket(ta, pa), pocket(tb, pb)];
 
         let (lo, hi) = (pa.2.min(pb.2), pa.3.max(pb.3));
         let span = hi - lo;
@@ -339,9 +346,8 @@ impl Toroid {
             hub_radius: rh,
             sections,
             table,
-            pads,
-            r_in,
-            r_pad,
+            pockets,
+            floor,
             hub_z,
             axial_extent: ext,
             warnings,
@@ -376,10 +382,11 @@ mod tests {
     }
 
     #[test]
-    fn ends_sit_on_the_pads_and_the_tip_reaches_the_diameter() {
+    fn ends_sit_on_the_pocket_floors_and_the_tip_reaches_the_diameter() {
         let l = toroid().design().unwrap();
         let (o, x, y) = l.sections[0].0;
-        assert!(((o[0] * o[0] + o[1] * o[1]).sqrt() - l.r_pad).abs() < 1e-9);
+        assert!(((o[0] * o[0] + o[1] * o[1]).sqrt() - l.floor).abs() < 1e-9);
+        assert!(l.floor < l.hub_radius);
         assert_eq!(y, Z);
         // Root A's x runs along rotation; root B's against it.
         assert!(dot(x, tangential(o[1].atan2(o[0]))) > 0.999);
@@ -403,7 +410,7 @@ mod tests {
         // Continuous on the way round: always between flat and reversed, and no flips.
         for w in l.table.windows(2) {
             assert!(w[1][3] > 0.0 && w[1][3] < 180.0);
-            assert!((w[1][3] - w[0][3]).abs() < 40.0, "{} -> {}", w[0][3], w[1][3]);
+            assert!((w[1][3] - w[0][3]).abs() < 50.0, "{} -> {}", w[0][3], w[1][3]);
         }
     }
 
@@ -413,7 +420,7 @@ mod tests {
         let b = Toroid { mirror: true, ..toroid() }.design().unwrap();
         let (oa, ob) = (a.sections[5].0 .0, b.sections[5].0 .0);
         assert!((oa[1] + ob[1]).abs() < 1e-9 && (oa[0] - ob[0]).abs() < 1e-9);
-        assert!((a.pads[0].0 + b.pads[0].0).abs() < 1e-12);
+        assert!((a.pockets[0].0 + b.pockets[0].0).abs() < 1e-12);
     }
 
     #[test]

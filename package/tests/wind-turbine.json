@@ -1,0 +1,18 @@
+{
+  "entry": "propeller",
+  "description": "A 1 m three-bladed wind turbine rotor.",
+  "params": {
+    "type": "wind-turbine"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "type": "wind-turbine",
+        "blades": 3
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

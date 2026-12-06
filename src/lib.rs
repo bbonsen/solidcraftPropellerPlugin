@@ -214,7 +214,7 @@ pub fn design(kind: Kind, p: &Value) -> Result<(Rotor, Value), Failure> {
                 bore: num(p, "bore", 0.0)?,
                 camber: num(p, "camber", 2.0)?,
                 thickness_scale: num(p, "thickness_scale", 1.0)?,
-                detail: Detail { mirror, ..detail(p, 12, 16, 0.5, "")? },
+                detail: Detail { mirror, ..detail(p, 16, 16, 0.5, "")? },
             };
             let rotor = m.rotor()?;
             Ok((
@@ -315,8 +315,9 @@ fn sketch_section(host: &mut dyn Host, name: &str, plane: ([f64; 3], [f64; 3], [
     Ok(())
 }
 
-/// SolidCraft allows a plugin run this many host calls (commands, progress and cancel checks).
-const MAX_HOST_CALLS: usize = 256;
+/// The host calls a run may make (commands, progress and cancel checks). The entry is a job,
+/// which SolidCraft 0.55 gives at least 2^20 calls; ordinary entries get far fewer.
+const MAX_HOST_CALLS: usize = 1 << 20;
 
 /// A ring (or disc) on the XY plane at `z`, extruded `length` along +Z as a new body.
 fn ring(host: &mut dyn Host, name: &str, body: &str, z: f64, outer: f64, inner: f64, length: f64) -> Result<(), Failure> {
@@ -351,39 +352,42 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve) -> Result<V
         }
     }
     let rh = rotor.hub_radius;
-    // Each blade stands on a pad: a rectangular block round its root section, from inside the
-    // hub to just outside its wall, and the blade's loft starts on the pad's flat outer face.
-    // Only the pad's flat faces cross the hub's cylinder, which the kernel intersects reliably;
-    // a lofted root crossing the cylinder often gives it a near-cusp it refuses.
-    // (y0, y1, z0, z1) round the root section in its plane, from radius `r_in` to `r_pad`.
-    let mut pad = None;
+    // Each blade stands on a flat cut into the hub, like the flat on a motor shaft, and its loft
+    // starts on that flat face. A lofted root crossing the hub's cylinder gives SolidCraft's
+    // kernel a near-cusp it refuses; starting on a plane avoids it, and a flat cut into the hub
+    // (rather than a block standing out of it) leaves nothing proud of the hub.
+    // `flat`: the flat's distance from the axis.
+    let mut flat = None;
+    let mut w = 0.0;
     let mut hub_z = (0.0, 0.0);
     let mut lofted: Vec<(f64, usize)> = Vec::with_capacity(sections.len());
     if rotor.hub {
         let (y0, y1, z0, z1) = bounds(&sections[0]);
         let m = 0.06 * (z1 - z0).max(y1 - y0);
-        let (y0, y1, z0, z1) = (y0 - m, y1 + m, z0 - m, z1 + m);
-        let wy = y0.abs().max(y1.abs());
-        if wy >= 0.9 * rh {
+        let (z0, z1) = (z0 - m, z1 + m);
+        // The flat is a little wider than the root, so the root sits wholly on it.
+        let wf = 1.15 * (y0.abs().max(y1.abs()) + m) + 0.02 * rh;
+        if wf >= 0.95 * rh {
             return Err(Failure::Input(
                 "hub_diameter",
-                format!("the blade roots are {:.3} mm across; make the hub diameter more than {:.3} mm or the root chord smaller", 2.0 * wy, 2.0 * wy / 0.9),
-            ));
-        }
-        let r_in = 0.9 * (rh * rh - wy * wy).sqrt();
-        let floor = rotor.bore / 2.0 + 0.15 * (rh - rotor.bore / 2.0);
-        if r_in < floor {
-            return Err(Failure::Input(
-                "bore",
                 format!(
-                    "the blade roots would reach the bore: make the bore less than {:.3} mm, the hub larger or the root chord smaller",
-                    2.0 * (r_in - 0.15 * rh) / 0.85
+                    "the blade roots are {:.3} mm across; make the hub diameter more than {:.3} mm or the root chord smaller",
+                    2.0 * wf / 1.15,
+                    2.0 * wf / 0.95
                 ),
             ));
         }
-        let r_pad = (rh * rh + wy * wy).sqrt() + 0.02 * rh;
-        pad = Some((y0, y1, z0, z1, r_in, r_pad));
-        // The hub spans the pads, with a margin.
+        let a = (rh * rh - wf * wf).sqrt();
+        let wall = rotor.bore / 2.0 + 0.25 * (rh - rotor.bore / 2.0);
+        if a < wall {
+            return Err(Failure::Input(
+                "bore",
+                "the flats for the blade roots would cut too close to the bore: make the bore or the root chord smaller, or the hub larger".into(),
+            ));
+        }
+        flat = Some(a);
+        w = wf;
+        // The hub spans the roots, with a margin.
         let span = z1 - z0;
         let len = if rotor.hub_length > 0.0 {
             if rotor.hub_length < span + 0.2 {
@@ -395,11 +399,11 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve) -> Result<V
         };
         let mid = 0.5 * (z0 + z1);
         hub_z = (mid - len / 2.0, mid + len / 2.0);
-        // The loft starts with the root section on the pad and goes on from the first station
+        // The loft starts with the root section on the flat and goes on from the first station
         // clear of it.
-        lofted.push((r_pad, 0));
+        lofted.push((a, 0));
         let last = rotor.stations.len() - 1;
-        let clear = r_pad + 0.03 * (rotor.radius - rh);
+        let clear = rh + 0.03 * (rotor.radius - rh);
         lofted.extend(rotor.stations.iter().enumerate().skip(1).filter(|(i, s)| *i == last || s.r > clear).map(|(i, s)| (s.r, i)));
         if rotor.stations[last].r <= clear || lofted.len() < 3 {
             return Err(Failure::Input("hub_diameter", "the blade roots are too wide for this hub: make the hub larger or the root chord smaller".into()));
@@ -407,7 +411,6 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve) -> Result<V
     } else {
         lofted.extend(rotor.stations.iter().enumerate().map(|(i, s)| (s.r, i)));
     }
-    let w = pad.map_or(0.0, |(y0, y1, ..): (f64, f64, f64, f64, f64, f64)| y0.abs().max(y1.abs()));
     let blades = if rotor.single_blade { 1 } else { rotor.blades };
     let loft_count = lofted.len();
     if loft_count > 50 {
@@ -428,7 +431,7 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve) -> Result<V
         None => None,
     };
 
-    // Host calls: the hub (4), the pad (4), each section (4), the loft, the pattern, the duct
+    // Host calls: the hub (4), the flat (4), each section (4), the loft, the pattern, the duct
     // (4), and a few progress and cancel checks.
     let calls = 4 + 4 + 4 * loft_count + 2 + 4 + 8;
     if calls > MAX_HOST_CALLS {
@@ -441,16 +444,22 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve) -> Result<V
         host.progress(0.02, "hub");
         ring(host, &format!("{body} hub"), &body, hub_z.0, 2.0 * rh, rotor.bore, hub_z.1 - hub_z.0)?;
     }
-    // One blade, on +X: its pad and its loft. A circular pattern of those two features makes
+    // One blade, on +X: its flat and its loft. A circular pattern of those two features makes
     // the others and joins them to the same body.
     let blade_name = format!("{body} blade");
-    let pad_name = format!("{body} blade pad");
-    if let Some((a, b, c, d, r_in, r_pad)) = pad {
-        let (o, x, y) = blade::plane(r_in, 0.0);
-        host.run("sketch.create", json!({"name": pad_name, "plane": {"origin": pt3(o), "x_dir": pt3(x), "y_dir": pt3(y)}}))?;
-        host.run("sketch.line", json!({"points": [pt2([a, c]), pt2([b, c]), pt2([b, d]), pt2([a, d])], "closed": true}))?;
+    let flat_name = format!("{body} blade flat");
+    if let Some(a) = flat {
+        // Cut away the hub beyond the plane `a` from the axis, along its whole length. The cut is
+        // only as wide as the flat (where that plane meets the hub's circle) and only as deep as
+        // the hub: the pattern copies it round the hub, and a wider or deeper copy would clip
+        // the neighbouring blades' roots.
+        let (o, x, y) = blade::plane(a, 0.0);
+        let half = (rh * rh - a * a).sqrt() * 1.02 + 0.1;
+        let (y0, y1, z0, z1) = (-half, half, hub_z.0 - 1.0, hub_z.1 + 1.0);
+        host.run("sketch.create", json!({"name": flat_name, "plane": {"origin": pt3(o), "x_dir": pt3(x), "y_dir": pt3(y)}}))?;
+        host.run("sketch.line", json!({"points": [pt2([y0, z0]), pt2([y1, z0]), pt2([y1, z1]), pt2([y0, z1])], "closed": true}))?;
         host.run("sketch.finish", json!({}))?;
-        host.run("solid.extrude", json!({"sketch": pad_name, "distance": round(r_pad - r_in), "operation": "join", "targets": [body], "name": pad_name}))?;
+        host.run("solid.extrude", json!({"sketch": flat_name, "distance": round(rh - a + 0.2), "operation": "cut", "targets": [body], "name": flat_name}))?;
     }
     let mut names = Vec::with_capacity(loft_count);
     for (j, &(r, i)) in lofted.iter().enumerate() {
@@ -477,8 +486,8 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve) -> Result<V
     if blades > 1 {
         host.progress(0.8, "the other blades");
         let mut features = vec![json!(blade_name)];
-        if pad.is_some() {
-            features.insert(0, json!(pad_name));
+        if flat.is_some() {
+            features.insert(0, json!(flat_name));
         }
         host.run("solid.pattern.circular", json!({"features": features, "axis": "Z", "count": blades, "name": format!("{body} blades")}))?;
     }
@@ -570,7 +579,7 @@ pub fn toroid_design(marine: bool, p: &Value) -> Result<toroid::Toroid, Failure>
     })
 }
 
-/// Build a toroidal propeller: the hub, one loop (a pad at each root and a loft between them),
+/// Build a toroidal propeller: the hub, one loop (a pocket for each root and a loft between them),
 /// and a circular pattern for the other loops.
 pub fn build_toroid(host: &mut dyn Host, t: &toroid::Toroid, curve: Curve) -> Result<Value, Failure> {
     let l = t.design()?;
@@ -583,13 +592,15 @@ pub fn build_toroid(host: &mut dyn Host, t: &toroid::Toroid, curve: Curve) -> Re
     host.progress(0.02, "hub");
     ring(host, &format!("{body} hub"), &body, l.hub_z.0, 2.0 * rh, t.bore, l.hub_z.1 - l.hub_z.0)?;
     let mut features = Vec::new();
-    for (i, (angle, y0, y1, z0, z1)) in l.pads.iter().copied().enumerate() {
-        let name = format!("{body} {} pad", if i == 0 { "leading" } else { "trailing" });
-        let (o, x, y) = blade::plane(l.r_in, angle);
+    // A pocket for each root, cut into the hub from its floor outwards; the loop's ends stand on
+    // the floors, so nothing stands proud of the hub.
+    for (i, (angle, y0, y1, z0, z1)) in l.pockets.iter().copied().enumerate() {
+        let name = format!("{body} {} pocket", if i == 0 { "leading" } else { "trailing" });
+        let (o, x, y) = blade::plane(l.floor, angle);
         host.run("sketch.create", json!({"name": name, "plane": {"origin": pt3(o), "x_dir": pt3(x), "y_dir": pt3(y)}}))?;
         host.run("sketch.line", json!({"points": [pt2([y0, z0]), pt2([y1, z0]), pt2([y1, z1]), pt2([y0, z1])], "closed": true}))?;
         host.run("sketch.finish", json!({}))?;
-        host.run("solid.extrude", json!({"sketch": name, "distance": round(l.r_pad - l.r_in), "operation": "join", "targets": [body], "name": name}))?;
+        host.run("solid.extrude", json!({"sketch": name, "distance": round(rh - l.floor + 0.2), "operation": "cut", "targets": [body], "name": name}))?;
         features.push(json!(name));
     }
     let mut names = Vec::with_capacity(l.sections.len());
@@ -649,11 +660,31 @@ pub fn build_toroid(host: &mut dyn Host, t: &toroid::Toroid, curve: Curve) -> Re
     }))
 }
 
-/// Build an entry. `params` is the entry's JSON input.
+/// The plugin's one entry. Its `type` field chooses what it builds.
+pub const ENTRY: &str = "propeller";
+
+/// The `type` values, in the order the dialog offers them.
+pub const TYPES: [&str; 6] = ["propeller", "marine", "toroidal", "toroidal-marine", "ducted-fan", "wind-turbine"];
+
+/// Run the plugin's entry: build what its `type` field asks for.
+pub fn run_entry(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value, Failure> {
+    if entry != ENTRY {
+        return Err(Failure::Input("entry", format!("unknown entry {entry}; this plugin has one entry, `{ENTRY}`")));
+    }
+    let ty = TYPES[choice(params, "type", &TYPES)?];
+    let kind = Kind::from_entry(ty).ok_or_else(|| Failure::Input("type", format!("must be one of {}", TYPES.join(", "))))?;
+    let mut out = build(host, kind, params)?;
+    out["type"] = json!(ty);
+    Ok(out)
+}
+
+/// Build one kind of rotor. `params` is the entry's JSON input.
 pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, Failure> {
-    let curve = match choice(params, "section_curve", &["spline", "polyline"])? {
-        0 => Curve::Spline,
-        _ => Curve::Polyline,
+    // Polyline by default: SolidCraft 0.55's kernel lofts polyline sections far faster than
+    // splines, and reliably; splines are smoother, slower, and fail on some designs.
+    let curve = match choice(params, "section_curve", &["polyline", "spline"])? {
+        0 => Curve::Polyline,
+        _ => Curve::Spline,
     };
     if matches!(kind, Kind::Toroidal | Kind::ToroidalMarine) {
         let t = toroid_design(kind == Kind::ToroidalMarine, params)?;
@@ -695,12 +726,9 @@ mod component {
     struct Plugin;
     impl exports::craft::plugin::entry::Guest for Plugin {
         fn execute(entry: String, params: String) -> Result<String, PluginError> {
-            let Some(kind) = super::Kind::from_entry(&entry) else {
-                return Err(PluginError::InvalidInput(FieldFailure { field: "entry".into(), reason: format!("unknown entry {entry}") }));
-            };
             let params: Value =
                 serde_json::from_str(&params).map_err(|e| PluginError::InvalidInput(FieldFailure { field: "params".into(), reason: e.to_string() }))?;
-            match super::build(&mut Wasm, kind, &params) {
+            match super::run_entry(&mut Wasm, &entry, &params) {
                 Ok(v) => Ok(v.to_string()),
                 Err(Failure::Input(field, reason)) => Err(PluginError::InvalidInput(FieldFailure { field: field.into(), reason })),
                 Err(Failure::Command(command, reason)) => {
@@ -789,18 +817,88 @@ mod tests {
         r.unwrap();
         let cmds: Vec<&str> = h.0.iter().map(|(c, _)| c.as_str()).collect();
         assert_eq!(&cmds[..5], ["sketch.create", "sketch.circle.center", "sketch.circle.center", "sketch.finish", "solid.extrude"]);
-        // The pad, sketched and extruded into the hub, then the sections, the loft, the pattern.
+        // The flat, sketched and cut into the hub, then the sections, the loft, the pattern.
         assert_eq!(&cmds[5..9], ["sketch.create", "sketch.line", "sketch.finish", "solid.extrude"]);
-        assert_eq!(h.0[8].1["operation"], json!("join"));
-        let one = ["sketch.create", "sketch.spline.fit_point", "sketch.line", "sketch.finish"];
-        assert_eq!(&cmds[9..13], one);
+        assert_eq!(h.0[8].1["operation"], json!("cut"));
+        // The first section stands on the flat, inside the hub's radius.
+        let first = &h.0[9].1["plane"]["origin"][0];
+        assert!(first.as_f64().unwrap() < 7.62, "{first}");
+        // Each section: a sketch with one closed polyline (the default outline).
+        let one = ["sketch.create", "sketch.line", "sketch.finish"];
+        assert_eq!(&cmds[9..12], one);
+        assert_eq!(h.0[10].1["closed"], json!(true));
         let loft = &h.0[cmds.len() - 2].1;
         let sections = loft["sections"].as_array().map_or(0, Vec::len);
         assert!((4..=5).contains(&sections), "{sections}");
-        assert_eq!(cmds.len(), 9 + sections * 4 + 2);
+        assert_eq!(cmds.len(), 9 + sections * 3 + 2);
         assert_eq!(loft["operation"], json!("join"));
         let pattern = &h.0[cmds.len() - 1].1;
         assert_eq!(pattern["features"], json!([h.0[8].1["name"], loft["name"]]));
+    }
+
+    #[test]
+    fn one_entry_and_its_type_choose_the_rotor() {
+        for ty in TYPES {
+            let mut h = Fake::default();
+            let out = run_entry(&mut h, ENTRY, &json!({"type": ty})).unwrap_or_else(|e| panic!("{ty}: {e:?}"));
+            assert_eq!(out["type"], json!(ty));
+        }
+        // No type: a propeller.
+        let mut h = Fake::default();
+        assert_eq!(run_entry(&mut h, ENTRY, &json!({})).unwrap()["type"], json!("propeller"));
+        let mut h = Fake::default();
+        assert!(matches!(run_entry(&mut h, ENTRY, &json!({"type": "helicopter"})), Err(Failure::Input("type", _))));
+        assert!(matches!(run_entry(&mut h, "marine", &json!({})), Err(Failure::Input("entry", _))));
+        assert!(h.0.is_empty());
+    }
+
+    #[test]
+    fn manifest_defaults_match_the_plugin() {
+        // Each field's default per type in package/plugin.json is what the plugin uses when the
+        // field is left out, so a script and the dialog build the same thing.
+        let manifest: Value = serde_json::from_str(include_str!("../package/plugin.json")).unwrap();
+        let entry = &manifest["runtime"]["entries"][0];
+        assert_eq!(entry["name"], json!(ENTRY));
+        let props = entry["input_schema"]["properties"].as_object().unwrap();
+        let types: Vec<&str> = props["type"]["oneOf"].as_array().unwrap().iter().map(|o| o["const"].as_str().unwrap()).collect();
+        assert_eq!(types, TYPES);
+        for ty in TYPES {
+            let mut h = Fake::default();
+            let plain = run_entry(&mut h, ENTRY, &json!({"type": ty})).unwrap();
+            let mut params = json!({"type": ty});
+            for (key, f) in props {
+                let visible = |c: &Value| -> bool {
+                    // The conditions used here: type eq/in, all, not, and field eq.
+                    fn eval(c: &Value, ty: &str, p: &Value) -> bool {
+                        if let Some(all) = c.get("all") {
+                            return all.as_array().unwrap().iter().all(|x| eval(x, ty, p));
+                        }
+                        if let Some(n) = c.get("not") {
+                            return !eval(n, ty, p);
+                        }
+                        let field = c["field"].as_str().unwrap();
+                        let v = if field == "type" { json!(ty) } else { p.get(field).cloned().unwrap_or(Value::Null) };
+                        if let Some(eq) = c.get("eq") {
+                            return &v == eq;
+                        }
+                        c["in"].as_array().unwrap().contains(&v)
+                    }
+                    eval(c, ty, &params)
+                };
+                if key == "type" || f.get("x-solidcraft-visible-when").is_some_and(|c| !visible(c)) {
+                    continue;
+                }
+                let default = f["x-solidcraft-defaults"]
+                    .as_array()
+                    .and_then(|rules| rules.iter().find(|r| visible(&r["when"])).map(|r| r["value"].clone()))
+                    .unwrap_or_else(|| f["default"].clone());
+                params[key] = default;
+            }
+            let mut h2 = Fake::default();
+            let dialog = run_entry(&mut h2, ENTRY, &params).unwrap_or_else(|e| panic!("{ty}: {e:?}"));
+            assert_eq!(h.0, h2.0, "{ty}: the dialog's defaults build something else than the plugin's ({params})");
+            assert_eq!(plain["sections"], dialog["sections"]);
+        }
     }
 
     #[test]
@@ -817,10 +915,10 @@ mod tests {
     }
 
     #[test]
-    fn polyline_option_and_spline_closure() {
-        let (h, _) = run(Kind::Propeller, json!({"section_curve": "polyline", "sections": 4}));
-        assert_eq!(count(&h, "sketch.spline.fit_point"), 0);
+    fn polyline_by_default_and_spline_closure() {
         let (h, _) = run(Kind::Propeller, json!({"sections": 4}));
+        assert_eq!(count(&h, "sketch.spline.fit_point"), 0);
+        let (h, _) = run(Kind::Propeller, json!({"section_curve": "spline", "sections": 4}));
         let (spline, line) = (&h.0[10].1["points"], &h.0[11].1["points"]);
         let n = spline.as_array().unwrap().len();
         assert_eq!(line[0], spline[n - 1]);
@@ -829,8 +927,8 @@ mod tests {
 
     #[test]
     fn rotation_mirrors() {
-        let (a, _) = run(Kind::Propeller, json!({"sections": 4}));
-        let (b, _) = run(Kind::Propeller, json!({"sections": 4, "rotation": "cw"}));
+        let (a, _) = run(Kind::Propeller, json!({"sections": 4, "section_curve": "spline"}));
+        let (b, _) = run(Kind::Propeller, json!({"sections": 4, "section_curve": "spline", "rotation": "cw"}));
         let (pa, pb) = (&a.0[10].1["points"][16], &b.0[10].1["points"][16]);
         assert!((pa[0].as_f64().unwrap() + pb[0].as_f64().unwrap()).abs() < 1e-9);
         assert_eq!(pa[1], pb[1]);

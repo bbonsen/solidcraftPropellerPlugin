@@ -1,0 +1,24 @@
+{
+  "entry": "propeller",
+  "description": "A four-bladed left-hand outboard propeller, 13 \u00d7 19 inch.",
+  "params": {
+    "type": "marine",
+    "blades": 4,
+    "diameter": 330,
+    "pitch": 483,
+    "rotation": "left",
+    "area_ratio": 0.7,
+    "bore": 20
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "blades": 4,
+        "rotation": "left"
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

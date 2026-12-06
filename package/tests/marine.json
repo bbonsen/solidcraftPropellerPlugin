@@ -1,0 +1,19 @@
+{
+  "entry": "propeller",
+  "description": "A 250 mm three-bladed marine propeller.",
+  "params": {
+    "type": "marine"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "type": "marine",
+        "blades": 3,
+        "rotation": "right"
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

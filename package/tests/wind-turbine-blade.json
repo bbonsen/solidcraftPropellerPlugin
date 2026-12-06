@@ -1,0 +1,18 @@
+{
+  "entry": "propeller",
+  "description": "One wind turbine blade on its own.",
+  "params": {
+    "type": "wind-turbine",
+    "build": "blade"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "blades": 1
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "entry": "propeller",
+  "description": "A 5 inch three-bladed clockwise propeller.",
+  "params": {
+    "type": "propeller",
+    "blades": 3,
+    "diameter": 127,
+    "pitch": 109,
+    "rotation": "cw"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "blades": 3,
+        "rotation": "cw"
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

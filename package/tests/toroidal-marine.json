@@ -1,0 +1,19 @@
+{
+  "entry": "propeller",
+  "description": "A three-loop toroidal marine propeller.",
+  "params": {
+    "type": "toroidal-marine"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "type": "toroidal-marine",
+        "loops": 3,
+        "rotation": "right"
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

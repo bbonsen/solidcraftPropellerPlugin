@@ -1,0 +1,20 @@
+{
+  "entry": "propeller",
+  "description": "Spline section outlines instead of polylines.",
+  "params": {
+    "type": "propeller",
+    "section_curve": "spline",
+    "sections": 10,
+    "section_points": 10
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "type": "propeller"
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

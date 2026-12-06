@@ -1,0 +1,11 @@
+{
+  "entry": "propeller",
+  "description": "A pitch over three diameters is refused before anything is built.",
+  "params": {
+    "type": "propeller",
+    "pitch": 2000
+  },
+  "expect": {
+    "error": "invalid_input"
+  }
+}

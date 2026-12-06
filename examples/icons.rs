@@ -117,50 +117,42 @@ fn toroid_icon(marine: bool, params: serde_json::Value) -> String {
     format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">{body}</svg>"#)
 }
 
-/// The plugin's own icon: a three-bladed, skewed propeller (the marine planform) inside three
-/// arcs that show it turning, counter-clockwise as the rotors are drawn (seen from the front).
+/// The plugin's icon, on its ribbon button and dialog: a three-bladed propeller seen from the
+/// front, its broad swept blades (the marine planform) tinted and outlined, round a hub with its
+/// bore. Bold shapes and no extra marks, so it reads at toolbar size.
 fn plugin_icon() -> String {
-    let (rotor, _) = design(Kind::Marine, &json!({"skew": 22, "area_ratio": 1.0, "hub_diameter": 70})).expect("builds");
+    let (rotor, _) = design(Kind::Marine, &json!({"skew": 28, "area_ratio": 1.05, "hub_diameter": 64, "sections": 36})).expect("builds");
     let blade = planform(&rotor);
-    // Blades out to radius 18, leaving a clear ring for the arcs at 24.5; arcs and arrowheads
-    // stay inside 5…59 with their strokes.
-    let scale = 18.0 / rotor.radius;
+    // The blades fill the icon: tips at radius 27 less half a line.
+    let scale = (27.0 - STROKE / 2.0) / rotor.radius;
     let to_svg = |x: f64, y: f64| [32.0 + x, 32.0 - y];
-    let mut body = String::new();
-    for k in 0..3 {
-        let a = PI / 2.0 + 2.0 * PI * f64::from(k) / 3.0;
-        let (s, c) = a.sin_cos();
-        let pts: Vec<[f64; 2]> = blade.iter().map(|p| to_svg(scale * (p[0] * c - p[1] * s), scale * (p[0] * s + p[1] * c))).collect();
+    let blades: Vec<Vec<[f64; 2]>> = (0..3)
+        .map(|k| {
+            let a = PI / 2.0 + 2.0 * PI * f64::from(k) / 3.0;
+            let (s, c) = a.sin_cos();
+            blade.iter().map(|p| to_svg(scale * (p[0] * c - p[1] * s), scale * (p[0] * s + p[1] * c))).collect()
+        })
+        .collect();
+    let hub = scale * rotor.hub_radius;
+    let mut body = String::from(r#"<g opacity="0.3">"#);
+    for pts in &blades {
+        let _ = write!(body, r#"<path d="{}" fill="currentColor"/>"#, path(pts, true));
+    }
+    body.push_str("</g>");
+    for pts in &blades {
         let _ = write!(
             body,
             r#"<path d="{}" fill="none" stroke="currentColor" stroke-width="{STROKE}" stroke-linejoin="round" stroke-linecap="round"/>"#,
-            path(&pts, false)
-        );
-        // A motion arc in each gap between blades, its arrowhead pointing the way the rotor
-        // turns.
-        let r = 24.5;
-        let (a0, a1) = (a + 0.55, a + 1.6);
-        let arc: Vec<[f64; 2]> = (0..=16)
-            .map(|i| {
-                let t = a0 + (a1 - a0) * f64::from(i) / 16.0;
-                to_svg(r * t.cos(), r * t.sin())
-            })
-            .collect();
-        let tip = arc[arc.len() - 1];
-        // Arrowhead: two short strokes back from the tip, either side of the arc.
-        let (ts, tc) = a1.sin_cos();
-        // A step back along the arc (clockwise), and out and in across it.
-        let back = [ts * 3.2, -tc * 3.2];
-        let out = [tc * 2.4, ts * 2.4];
-        let head = [to_svg(r * tc + back[0] + out[0], r * ts + back[1] + out[1]), tip, to_svg(r * tc + back[0] - out[0], r * ts + back[1] - out[1])];
-        let _ = write!(
-            body,
-            r#"<path d="{} {}" fill="none" stroke="currentColor" stroke-width="{STROKE}" stroke-linejoin="round" stroke-linecap="round"/>"#,
-            path(&arc, false),
-            path(&head, false)
+            path(pts, false)
         );
     }
-    body.push_str(&circle(32.0, 32.0, scale * rotor.hub_radius));
+    // The hub drawn over the blade roots, solid, with its bore cut out by a mask.
+    let r = hub + STROKE / 2.0;
+    let _ = write!(
+        body,
+        r#"<mask id="bore"><circle cx="32" cy="32" r="{r:.2}" fill="white"/><circle cx="32" cy="32" r="{:.2}" fill="black"/></mask><circle cx="32" cy="32" r="{r:.2}" fill="currentColor" mask="url(#bore)"/>"#,
+        0.36 * r
+    );
     format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">{body}</svg>"#)
 }
 

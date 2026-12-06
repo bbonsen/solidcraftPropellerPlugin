@@ -1,0 +1,18 @@
+{
+  "entry": "propeller",
+  "description": "A 64 mm EDF fan and its duct.",
+  "params": {
+    "type": "ducted-fan"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "type": "ducted-fan",
+        "blades": 7
+      }
+    },
+    "model": {
+      "body_count": 2
+    }
+  }
+}

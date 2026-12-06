@@ -1,0 +1,18 @@
+{
+  "entry": "propeller",
+  "description": "A three-loop toroidal drone propeller.",
+  "params": {
+    "type": "toroidal"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "type": "toroidal",
+        "loops": 3
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

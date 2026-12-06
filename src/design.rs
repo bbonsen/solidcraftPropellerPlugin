@@ -1,6 +1,6 @@
 //! The four kinds of rotor, each turned into blade stations by its own design rules.
 
-use crate::blade::{pitch_angle, pitch_of, radii, smooth, Station};
+use crate::blade::{pitch_angle, pitch_of, radii, radii_both, smooth, Station};
 use std::f64::consts::PI;
 
 /// A rotor ready to build: a hub, `blades` copies of one blade, and perhaps a duct.
@@ -164,7 +164,7 @@ impl Propeller {
         let camber_pos = within("camber_position", self.camber_pos, 0.1, 0.9, "")?;
         self.detail.check()?;
         let knots = [(xh, c_root), (xm, c_max), (1.0, c_tip)];
-        let mut stations: Vec<Station> = radii(rh, r, self.detail.sections as usize)
+        let mut stations: Vec<Station> = radii_both(rh, r, self.detail.sections as usize)
             .into_iter()
             .map(|ri| {
                 let x = ri / r;
@@ -234,7 +234,7 @@ impl DuctedFan {
         }
         self.detail.check()?;
         let r = d / 2.0;
-        let mut stations: Vec<Station> = radii(rh, r, self.detail.sections as usize)
+        let mut stations: Vec<Station> = radii_both(rh, r, self.detail.sections as usize)
             .into_iter()
             .map(|ri| {
                 let t = (ri - rh) / (r - rh);
@@ -323,7 +323,7 @@ impl Marine {
         self.detail.check()?;
         let r = d / 2.0;
         let xh = rh / r;
-        let mut stations: Vec<Station> = radii(rh, MARINE_TIP * r, self.detail.sections as usize)
+        let mut stations: Vec<Station> = radii_both(rh, MARINE_TIP * r, self.detail.sections as usize)
             .into_iter()
             .map(|ri| {
                 let x = ri / r;

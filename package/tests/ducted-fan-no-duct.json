@@ -1,0 +1,21 @@
+{
+  "entry": "propeller",
+  "description": "A twelve-bladed fan without its duct.",
+  "params": {
+    "type": "ducted-fan",
+    "duct": false,
+    "blades": 12,
+    "diameter": 120,
+    "pitch": 90
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "blades": 12
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}
