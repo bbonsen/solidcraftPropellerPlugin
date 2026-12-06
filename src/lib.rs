@@ -214,7 +214,7 @@ pub fn design(kind: Kind, p: &Value) -> Result<(Rotor, Value), Failure> {
                 bore: num(p, "bore", 0.0)?,
                 camber: num(p, "camber", 2.0)?,
                 thickness_scale: num(p, "thickness_scale", 1.0)?,
-                detail: Detail { mirror, ..detail(p, 16, 16, 0.5, "")? },
+                detail: Detail { mirror, ..detail(p, 20, 16, 0.5, "")? },
             };
             let rotor = m.rotor()?;
             Ok((

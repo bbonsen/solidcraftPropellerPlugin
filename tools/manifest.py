@@ -153,7 +153,7 @@ P["rpm"] = field(num("RPM, for the reply (0 = none)", 0), ["propeller"], {"prope
 
 # Detail.
 P["sections"] = field(num("Sections per blade or loop", 4, 45, integer=True), ALL,
-                      {"propeller": 12, "marine": 16, "toroidal": 25, "toroidal-marine": 25, "ducted-fan": 8, "wind-turbine": 12},
+                      {"propeller": 12, "marine": 20, "toroidal": 25, "toroidal-marine": 25, "ducted-fan": 8, "wind-turbine": 12},
                       section="Detail")
 P["section_points"] = field(num("Points per section side", 6, 60, integer=True), ALL,
                             {"propeller": 16, "marine": 16, "toroidal": 14, "toroidal-marine": 14, "ducted-fan": 10, "wind-turbine": 16})

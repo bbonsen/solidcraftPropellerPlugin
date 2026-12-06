@@ -320,20 +320,25 @@ would run as a SolidCraft command script, which `solidcraft-cli run` and
 
 ## Status
 
-Tested with SolidCraft's own headless CLI and kernel, but not yet in the desktop app:
+Tested with SolidCraft's own headless CLI and kernel, on **0.55.0** (the minimum) and 0.57.0, but
+not yet in the desktop app:
 
-- `solidcraft-cli plugin check` (SolidCraft 0.57.0) finds no problems in the package: the manifest,
+- `solidcraft-cli plugin check` finds no problems in the package on both versions: the manifest,
   the dialog's conditions and defaults, the icons and the component.
-- `solidcraft-cli plugin test` (0.57.0) passes all 13 cases in `package/tests/`: every type's
+- `solidcraft-cli plugin test` passes all 13 cases in `package/tests/` on both: every type's
   defaults, variants (rotation, a 13 × 19 outboard prop, a twelve-bladed fan without its duct, one
   turbine blade, spline outlines) and two refusals.
-- 60 random designs, 10 of each type, run through `plugin test` (0.57.0): 58 build as expected.
-  One was refused, correctly, because its loop roots would cross. One thick-rooted marine
-  propeller folded its loft at 12 sections; marine propellers now default to 16, which builds it.
+- 60 random designs, 10 of each type, through `plugin test`. On 0.55.0: 58 built, 1 was refused
+  correctly (its loop roots would cross), and 1 thick-rooted marine propeller folded its loft.
+  Marine propellers now default to 20 sections, which builds it and the earlier marine failures:
+  all 20 random marine and toroidal-marine designs then pass on 0.55.0.
 - A unit test checks that each type's dialog defaults build exactly what the plugin builds when
   a script leaves the fields out.
 
-Runs take 1–4 s each. As a job, a run has no 30 s limit on the kernel's work.
+On 0.55.0 a run takes about 1–15 s, and up to about 35 s for large many-bladed marine propellers
+(0.57.0 is several times faster). The entry runs as a job, so the kernel's time does not count
+against the plugin's limits, and the operations panel shows its progress. If a thick-rooted
+marine propeller fails with "Control Net doubles back", raise **Sections per blade** under Detail.
 
 ## License
 
