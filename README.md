@@ -11,7 +11,7 @@ and shows only the fields that type uses, each with that type's default:
 
 | Type | For | Builds it as |
 |---|---|---|
-| Propeller | Drones, RC models, light aircraft | A hub, extruded; one blade, lofted through its airfoil sections from a flat on the hub; a circular pattern for the other blades |
+| Propeller | Drones, RC models, light aircraft | A hub, extruded; one blade, lofted through its airfoil sections from a shallow pocket in the hub; a circular pattern for the other blades |
 | Marine propeller | Outboard and inboard engines, boats, ROV thrusters | The same, with Wageningen B-series blade outline and thickness, skew and rake |
 | Toroidal propeller | Quiet drone and fan propellers | Closed loops instead of blades: one loop lofted between two pockets in the hub, patterned |
 | Toroidal marine propeller | Outboards, boats and thrusters with looped blades | The same, with wider loops sized for water |
@@ -125,17 +125,20 @@ angle, so the result is what a propeller designer would call "planar sections". 
 are lofted into one blade, and the tip ends in a short flat face at the tip chord.
 
 At the root, the blade starts as a rounded oval shank (the turbine's is round) and blends into
-the airfoil over the first eighth or so of the span, as real blades do. The shank grows out of a
-**flat** cut into the hub, like the flat on a motor shaft: the blade's loft starts on that flat
-face, a little inside the hub's radius, so nothing stands proud of the hub. The flat is there
-for SolidCraft's kernel: a lofted root crossing the hub's cylinder is an intersection it often
+the airfoil over the first eighth or so of the span, as real blades do. (A marine propeller's
+shank is narrower, 30% of its wide root chord, and blends over 30% of the span.) The shank grows
+from a shallow **pocket** cut into the hub: the blade's loft starts on the pocket's flat floor, a
+little inside the hub's radius, so nothing stands proud of the hub. The pocket is there for
+SolidCraft's kernel: a lofted root crossing the hub's cylinder is an intersection it often
 refuses ("extremely small radius of curvature"), while a loft starting on a plane is reliable.
-The flat is only as wide as the root needs, a little over the shank's width.
+The pocket is only as big as the root needs, and the hub runs on past it at both ends, so the
+hub stays a round cylinder: seen from the front it is a full circle, and the filleted root fills
+most of its pocket.
 
-![A marine propeller's blade roots filleting into their flats on the hub](preview-root-fillet.png)
+![A marine propeller's blade roots filleting into the hub](preview-root-fillet.png)
 
-**Root fillet.** The root fillets smoothly into the hub: just above the flat, the blade flares
-out along a quarter circle, widest where it meets the flat and back to the plain shank one
+**Root fillet.** The root fillets smoothly into the hub: just above the pocket floor, the blade
+flares out along a quarter circle, widest where it meets the floor and back to the plain shank one
 fillet radius up. The radius is `root_fillet` times the root's thickness (0.5 by default; 0 for
 none). The flare is part of the blade's loft, built from extra sections whose outlines are the
 root's pushed outward, rather than a separate fillet feature. SolidCraft's fillet command cannot
@@ -145,11 +148,11 @@ cleanly. Above the fillet, a few more sections at gradually growing spacing lead
 regular stations, so the loft does not overshoot.
 
 The fillet makes the root's footprint wider, so an automatic hub grows (up to 1.4 times its
-usual size) until each flat takes at most 60% of its radius and the hub stays round between the
-blades. If even that is too small, the fillet is made smaller to fit; the reply gives the radius
+usual size) until each pocket's floor spans at most 60% of its radius, so the pockets stay
+shallow. If even that is too small, the fillet is made smaller to fit; the reply gives the radius
 used (`root_fillet_mm`).
 
-The first blade points along +X; a circular pattern of its flat and its loft about Z makes the
+The first blade points along +X; a circular pattern of its pocket and its loft about Z makes the
 others and joins them to the hub.
 
 The sections are placed on planes rather than wrapped on cylinders; for a narrow blade the
@@ -354,7 +357,7 @@ the desktop app:
 - A unit test checks that each type's dialog defaults build exactly what the plugin builds when
   a script leaves the fields out.
 
-On 0.55.0 a run takes about 1–30 s, and up to about 75 s for large toroidal and many-bladed
+On 0.55.0 a run takes about 1–30 s, and up to about 95 s for large toroidal and many-bladed
 marine propellers (newer SolidCraft versions are several times faster). The entry runs as a job,
 so the kernel's time does not count against the plugin's limits, and the operations panel shows
 its progress. If a design fails in SolidCraft's kernel, lower **Root fillet** (or set it to 0),

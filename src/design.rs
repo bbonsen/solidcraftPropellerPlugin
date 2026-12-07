@@ -98,11 +98,11 @@ pub fn root_shank(stations: &mut [Station], blend: f64, width: f64, thick: f64) 
 
 /// The usual shank: an oval `width` × the root chord wide, at least 35% as thick as it is wide,
 /// blending into the airfoil over 12% of the blade's span.
-fn standard_shank(stations: &mut [Station], span: f64, width: f64) {
+fn standard_shank(stations: &mut [Station], span: f64, width: f64, blend: f64) {
     let s0 = stations[0].clone();
     let width = width * s0.chord;
     let thick = (1.5 * s0.thickness * s0.chord).max(0.35 * width);
-    root_shank(stations, (0.12 * span).max(1.5 * thick), width, thick);
+    root_shank(stations, (blend * span).max(1.5 * thick), width, thick);
 }
 
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
@@ -172,7 +172,7 @@ impl Propeller {
                 Station { camber, camber_pos, ..Station::foil(ri, smooth(&knots, x), pitch_angle(pitch, ri), lerp(t_root, t_tip, t)) }
             })
             .collect();
-        standard_shank(&mut stations, r - rh, 0.7);
+        standard_shank(&mut stations, r - rh, 0.7, 0.12);
         Ok(Rotor {
             name: format!("Propeller {}x{} {}-blade", fmt(d), fmt(pitch), self.blades),
             blades: self.blades,
@@ -241,7 +241,7 @@ impl DuctedFan {
                 Station { camber, ..Station::foil(ri, lerp(c_root, c_tip, t), pitch_angle(pitch, ri), lerp(t_root, t_tip, t)) }
             })
             .collect();
-        standard_shank(&mut stations, r - rh, 0.7);
+        standard_shank(&mut stations, r - rh, 0.7, 0.12);
         Ok(Rotor {
             name: format!("Ducted fan {} {}-blade", fmt(d), self.blades),
             blades: self.blades,
@@ -341,7 +341,10 @@ impl Marine {
                 }
             })
             .collect();
-        standard_shank(&mut stations, MARINE_TIP * r - rh, 0.45);
+        // A narrow shank (30% of the root chord), so the pockets for the roots stay shallow and
+        // the hub round, blending over 30% of the span into the wide B-series blade (sooner
+        // folds the loft).
+        standard_shank(&mut stations, MARINE_TIP * r - rh, 0.3, 0.3);
         Ok(Rotor {
             name: format!("Marine propeller {}x{} {}-blade", fmt(d), fmt(pitch), self.blades),
             blades: self.blades,

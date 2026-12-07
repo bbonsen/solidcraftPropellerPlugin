@@ -412,20 +412,7 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve, fillet: f64
                 "the flats for the blade roots would cut too close to the bore: make the bore or the root chord smaller, or the hub larger".into(),
             ));
         }
-        flat = Some(a);
         w = wf;
-        // The hub spans the roots, with a margin.
-        let span = z1 - z0;
-        let len = if rotor.hub_length > 0.0 {
-            if rotor.hub_length < span + 0.2 {
-                return Err(Failure::Input("hub_length", format!("must be at least {:.3} mm to hold the blade roots (0 = automatic)", span + 0.2)));
-            }
-            rotor.hub_length
-        } else {
-            span + 2.0 * (0.06 * span).max(0.5)
-        };
-        let mid = 0.5 * (z0 + z1);
-        hub_z = (mid - len / 2.0, mid + len / 2.0);
         // The loft starts with the root section on the flat and goes on from the first station
         // clear of it.
         // The flared base also reaches a little way down into the hub, so the blade and the hub
@@ -463,6 +450,28 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve, fillet: f64
         if rotor.stations[last].r <= clear || lofted.len() < 3 {
             return Err(Failure::Input("hub_diameter", "the blade roots are too wide for this hub: make the hub larger or the root chord smaller".into()));
         }
+        // The pocket: as long along the axis as every root section inside the hub's radius, with
+        // a margin, so the root never touches its end walls. The hub runs on past it at both
+        // ends, so its rims stay round.
+        let (pz0, pz1) = lofted.iter().filter(|(r, _)| *r <= rh * 1.02).fold((z0, z1), |(lo, hi), &(_, i)| {
+            let (_, _, a, b) = bounds(&sections[i]);
+            (lo.min(a), hi.max(b))
+        });
+        let pm = 0.04 * (pz1 - pz0) + 0.3;
+        let (pz0, pz1) = (pz0 - pm, pz1 + pm);
+        let span = pz1 - pz0;
+        let boss = (0.12 * span).max(0.8);
+        let len = if rotor.hub_length > 0.0 {
+            if rotor.hub_length < span + 0.4 {
+                return Err(Failure::Input("hub_length", format!("must be at least {:.3} mm to hold the blade roots (0 = automatic)", span + 0.4)));
+            }
+            rotor.hub_length
+        } else {
+            span + 2.0 * boss
+        };
+        let mid = 0.5 * (pz0 + pz1);
+        hub_z = (mid - len / 2.0, mid + len / 2.0);
+        flat = Some((a, pz0, pz1));
     } else {
         lofted.extend(rotor.stations.iter().enumerate().map(|(i, s)| (s.r, i)));
     }
@@ -502,15 +511,14 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve, fillet: f64
     // One blade, on +X: its flat and its loft. A circular pattern of those two features makes
     // the others and joins them to the same body.
     let blade_name = format!("{body} blade");
-    let flat_name = format!("{body} blade flat");
-    if let Some(a) = flat {
-        // Cut away the hub beyond the plane `a` from the axis, along its whole length. The cut is
-        // only as wide as the flat (where that plane meets the hub's circle) and only as deep as
-        // the hub: the pattern copies it round the hub, and a wider or deeper copy would clip
-        // the neighbouring blades' roots.
+    let flat_name = format!("{body} blade pocket");
+    if let Some((a, pz0, pz1)) = flat {
+        // Cut a pocket into the hub beyond the plane `a` from the axis: only as wide as the plane
+        // meets the hub's circle, only as deep as the hub, and only as long as the roots need,
+        // so the hub stays round past it and the pattern's copies do not clip neighbouring roots.
         let (o, x, y) = blade::plane(a, 0.0);
         let half = (rh * rh - a * a).sqrt() * 1.02 + 0.1;
-        let (y0, y1, z0, z1) = (-half, half, hub_z.0 - 1.0, hub_z.1 + 1.0);
+        let (y0, y1, z0, z1) = (-half, half, pz0, pz1);
         host.run("sketch.create", json!({"name": flat_name, "plane": {"origin": pt3(o), "x_dir": pt3(x), "y_dir": pt3(y)}}))?;
         host.run("sketch.line", json!({"points": [pt2([y0, z0]), pt2([y1, z0]), pt2([y1, z1]), pt2([y0, z1])], "closed": true}))?;
         host.run("sketch.finish", json!({}))?;
