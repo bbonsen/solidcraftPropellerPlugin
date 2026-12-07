@@ -72,17 +72,19 @@ test checks that every type's dialog defaults build exactly what the plugin buil
 
 ### Icons
 
-The plugin's icon, on its button and dialog, is a three-bladed propeller seen from the front: broad
-swept blades, tinted and outlined, round a hub with its bore. Each type's picture in the
-drop-down is that rotor seen along its axis.
+The plugin's icon, on its button and dialog, is a three-bladed propeller seen from the front, in
+SolidCraft's own blue icon style: pale blue blades round a mid-blue hub with its bore, outlined in
+ink. Each type's picture in the drop-down is that rotor seen along its axis in the same style (the
+ducted fan's duct is a grey ring, as SolidCraft draws reference geometry).
 
 ![The type pictures at 96 px and at 24 px in light and dark themes](icons/contact-sheet.png)
 
 The icons are drawn from the plugin's own geometry (`cargo run --example icons`): the real blade
 planforms and toroidal loops seen along the axis. They follow SolidCraft's icon rules: a 64 × 64
-view box, artwork inside 5…59, absolute `M`/`L` paths, circles, a group with opacity and a mask
-only, 2.55-unit lines with round joins and caps, and only `currentColor`, so they follow the
-light and dark themes. `solidcraft-cli plugin check` checks them.
+view box, artwork inside 5…59, absolute `M`/`L` paths and circles, 2.55-unit outlines with round
+joins and caps, and only the icon palette's role colours (ink `#34465b`, the blues `#b9ddf8` and
+`#328bd3`, grey `#b8c3cf`, and the knockout `#ffffff` for the bores). SolidCraft maps each role to
+its light, dark, accent and colour-vision colour, as it does for its own icons. `solidcraft-cli plugin check` checks them.
 
 ## Where the rotor lies
 
