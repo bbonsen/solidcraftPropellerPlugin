@@ -1,7 +1,4 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="icons/plugin-dark.png">
-  <img src="icons/plugin-light.png" alt="The Propellers icon: a three-bladed propeller and its hub" width="96" align="right">
-</picture>
+
 
 # Propellers: a SolidCraft plugin
 
