@@ -12,7 +12,7 @@
 //! Conventions as for the other rotors: the rotor turns about +Z, counter-clockwise seen from
 //! +Z unless mirrored, and pushes air towards -Z.
 
-use crate::blade::{bounds, fillet_offset, offset_outline, placed, self_intersects, Station, FILLET_HEIGHTS};
+use crate::blade::{bounds, placed, self_intersects, Station};
 use crate::design::{fmt, Check};
 use std::f64::consts::PI;
 
@@ -58,11 +58,15 @@ pub struct Loop {
     /// Section facts for the reply: (distance along the loop as a fraction, radius, chord,
     /// chord angle from the plane of rotation in degrees, axial position).
     pub table: Vec<[f64; 5]>,
-    /// The pockets cut into the hub for the two roots, in the plane of the root's radial
-    /// direction (x along the direction of rotation, y along +Z): (angle, y0, y1, z0, z1). Each
-    /// pocket's floor is the plane `floor` from the axis, and the loop's ends stand on it.
-    pub pockets: [(f64, f64, f64, f64, f64); 2],
-    pub floor: f64,
+    /// The loop's two roots: each end section's plane and outline (the loop's first and last
+    /// sections, just outside the hub), extruded `root_depth` straight in towards the axis, and
+    /// a point on the edge where that extrusion meets the hub, for the fillet.
+    pub roots: [(Plane, Vec<[f64; 2]>, [f64; 3]); 2],
+    pub root_depth: f64,
+    /// The root fillets' radius, mm (0 for none).
+    pub fillet_radius: f64,
+    /// Where the loop's ends are, from the axis.
+    pub r_s: f64,
     pub hub_z: (f64, f64),
     pub axial_extent: (f64, f64),
     pub warnings: Vec<String>,
@@ -186,42 +190,47 @@ impl Toroid {
         let mirror_plane = |(o, x, y): Plane| (mirror3(o), mirror3(x), mirror3(y));
 
         // A section of the given chord, thickness and chord angle, centred on its point.
-        let section = |c: f64, t: f64, alpha: f64| -> Vec<[f64; 2]> {
-            let s = Station { pivot: 0.5, ..Station::foil(0.0, c, alpha, t) };
+        // Near its roots the loop is a rounded oval shank, as a blade's root is, blending into
+        // the airfoil over the first part of each arm: `u` is how far along the arm, as a fraction
+        // of the way from the root to the tip's radius (0 at a root). The root extrusion's
+        // smooth outline follows an oval easily; round a thin airfoil it would kink.
+        let shank_w = 0.6 * c_root;
+        let shank_t = (1.5 * t_root * c_root).max(0.4 * shank_w);
+        let section = |c: f64, t: f64, alpha: f64, u: f64| -> Vec<[f64; 2]> {
+            let b = (u / 0.15).clamp(0.0, 1.0);
+            let round = 1.0 - b * b * (3.0 - 2.0 * b);
+            let s = Station { pivot: 0.5, round, round_diameter: shank_w, round_thickness: shank_t, ..Station::foil(0.0, c, alpha, t) };
             placed(&s, n, te, true, false)
         };
         // Chord and thickness by s = sin(π t): the roots at s = 0, the tip at s = 1.
         let chord = |s: f64| c_root + (c_tip - c_root) * s;
         let thick = |s: f64| t_root + (t_tip - t_root) * s;
 
-        // The root sections, square to the radial direction, and the pockets they stand in.
-        let root_a = section(c_root, t_root, (pitch / (2.0 * PI * rh)).atan());
-        let (y0, y1, z0, z1) = bounds(&root_a);
-        let mg = 0.06 * (z1 - z0).max(y1 - y0);
-        let wy = (y0 - mg).abs().max((y1 + mg).abs());
+        // The root sections, square to the radial direction.
+        let root_a = section(c_root, t_root, (pitch / (2.0 * PI * rh)).atan(), 0.0);
+        let (y0, y1, _, _) = bounds(&root_a);
+        let wy = y0.abs().max(y1.abs());
         if wy >= 0.9 * rh {
             return Err((
                 "hub_diameter",
                 format!("the loop roots are {:.3} mm across; make the hub diameter more than {:.3} mm or the root chord smaller", 2.0 * wy, 2.0 * wy / 0.9),
             ));
         }
-        // The pocket floor: where a plane is as wide as the root, with room, inside the hub.
-        let wf = 1.15 * wy + 0.02 * rh;
-        if wf >= 0.95 * rh {
-            return Err(("hub_diameter", "the loop roots are too wide for this hub: make it larger or the root chord smaller".into()));
+        // The root fillets: a fraction of the root's thickness, no bigger than the hub can take.
+        let fillet = within("root_fillet", self.fillet, 0.0, 1.5, " (fraction of the root's thickness)")?;
+        let r_f = (fillet * t_root * c_root).min(0.3 * rh).min(0.5 * (rh - wy));
+        // The loop's ends lie just outside the hub, high enough for the fillet to fit on the sides
+        // of the root extrusions that reach from them into the hub.
+        let r_s = rh + (1.5 * r_f).max((0.02 * rh).max(0.2));
+        let r_in = 0.9 * (rh * rh - wy * wy).sqrt();
+        if r_in < bore / 2.0 + 0.15 * (rh - bore / 2.0) {
+            return Err(("bore", "the loop roots would reach the bore: make the bore or the root chord smaller, or the hub larger".into()));
         }
-        let floor = (rh * rh - wf * wf).sqrt();
-        if floor < bore / 2.0 + 0.25 * (rh - bore / 2.0) {
-            return Err((
-                "bore",
-                "the pockets for the loop roots would cut too close to the bore: make the bore or the root chord smaller, or the hub larger".into(),
-            ));
-        }
-        if rt <= rh * 1.3 {
+        if rt <= r_s * 1.25 {
             return Err(("hub_diameter", "the hub leaves no room for the loops: make it smaller or the diameter larger".into()));
         }
 
-        // The centreline: r rises from the pocket floor as √sin(πt), so both ends leave the hub
+        // The centreline: r rises from r_s, just outside the hub, as √sin(πt), so both ends leave the hub
         // radially, and the angle and axial position move from root A to root B with zero slope
         // at both ends.
         let q = 0.5;
@@ -229,7 +238,7 @@ impl Toroid {
         let point = |t: f64| -> [f64; 3] {
             let s = (PI * t).sin().max(0.0);
             let g = 0.5 * (1.0 - (PI * t).cos());
-            let rr = floor + (rt - floor) * s.powf(q);
+            let rr = r_s + (rt - r_s) * s.powf(q);
             let th = ta + (tb - ta) * g;
             add(scale(radial(th), rr), [0.0, 0.0, za + (zb - za) * g])
         };
@@ -259,16 +268,16 @@ impl Toroid {
             let s = (PI * t).sin();
             let c = chord(s);
             let (plane, alpha, p) = if k == 0 || k == count - 1 {
-                // The ends lie exactly on the pockets' floors.
+                // The ends lie on planes square to the radial direction, at r_s.
                 let (th, z, sign) = if k == 0 { (ta, za, 1.0) } else { (tb, zb, -1.0) };
-                let o = add(scale(radial(th), floor), [0.0, 0.0, z]);
+                let o = add(scale(radial(th), r_s), [0.0, 0.0, z]);
                 let v = scale(tangential(th), sign);
-                let alpha = pitch.atan2(sign * 2.0 * PI * floor);
+                let alpha = pitch.atan2(sign * 2.0 * PI * r_s);
                 ((o, v, Z), alpha, o)
             } else {
                 on_loop(t)
             };
-            let pts = section(c, thick(s), alpha);
+            let pts = section(c, thick(s), alpha, s.max(0.0).sqrt());
             if self_intersects(&pts) {
                 return Err(("trailing_edge", format!("a section {:.3} mm long folds over itself: lower trailing_edge or the thickness", c)));
             }
@@ -277,123 +286,82 @@ impl Toroid {
             sections.push((mirror_plane(plane), pts));
         }
 
-        // The root fillets: at each end, sections along the root's radial direction, from a little
-        // inside the pocket floor (so the loop overlaps the hub), up through a quarter-circle
-        // flare one fillet radius high, then sections of the loop itself at spacing that doubles out
-        // to its first regular section, so the loft's spacing, and the section's turn, grow
-        // gradually.
-        let fillet = within("root_fillet", self.fillet, 0.0, 1.5, " (fraction of the root's thickness)")?;
-        let r_f = (fillet * t_root * c_root).min(0.15 * (rt - floor));
-        let wall = bore / 2.0 + 0.25 * (rh - bore / 2.0);
-        let embed = (0.3 * r_f).min(0.5 * (floor - wall)).max(0.0);
-        let (end_a, end_b) = (sections[0].1.clone(), sections[count - 1].1.clone());
+        // Near each end, sections of the loop itself at spacing that doubles out to its first
+        // regular section, so the loft's spacing, and the section's turn, grow gradually.
         let first = table[1][1].min(table[count - 2][1]);
-        let mut base_a = end_a.clone();
-        let mut base_b = end_b.clone();
-        if r_f > 0.0 {
-            let end_plane =
-                |th: f64, z: f64, sign: f64, rr: f64| -> Plane { mirror_plane((add(scale(radial(th), rr), [0.0, 0.0, z]), scale(tangential(th), sign), Z)) };
-            // An end's sections, from the hub outwards. `leading`: root A at t = 0, else root B at
-            // t = 1.
-            let flare = |pts: &[[f64; 2]], leading: bool| -> Check<Vec<(Plane, Vec<[f64; 2]>)>> {
-                let (th, z, sign) = if leading { (ta, za, 1.0) } else { (tb, zb, -1.0) };
-                let mut out = Vec::new();
-                let base = offset_outline(pts, fillet_offset(r_f, 0.0));
-                if embed > 0.0 {
-                    out.push((end_plane(th, z, sign, floor - embed), base.clone()));
+        let graded = |leading: bool| -> Check<Vec<(Plane, Vec<[f64; 2]>)>> {
+            let mut out = Vec::new();
+            let mut step = 0.06 * (first - r_s);
+            let mut rr = r_s + step;
+            while rr < first - step && out.len() < 6 {
+                let sv = ((rr - r_s) / (rt - r_s)).powf(1.0 / q).clamp(0.0, 1.0);
+                let t = sv.asin() / PI;
+                let t = if leading { t } else { 1.0 - t };
+                let (plane, alpha, _) = on_loop(t);
+                let sec = section(chord(sv), thick(sv), alpha, sv.sqrt());
+                if self_intersects(&sec) {
+                    return Err(("trailing_edge", "a section near a loop's root folds over itself: lower trailing_edge or the thickness".into()));
                 }
-                for h in FILLET_HEIGHTS.iter().take(FILLET_HEIGHTS.len() - 1) {
-                    let o = offset_outline(pts, fillet_offset(r_f, h * r_f));
-                    if self_intersects(&o) {
-                        return Err(("root_fillet", "the root fillet folds the root's outline: make it smaller".into()));
-                    }
-                    out.push((end_plane(th, z, sign, floor + h * r_f), o));
-                }
-                out.push((end_plane(th, z, sign, floor + r_f), pts.to_vec()));
-                // Sections of the loop at the radii where the spacing doubles: the t whose
-                // centreline radius is rr (r = floor + (rt - floor) √sin(πt)).
-                let mut step = 0.52 * r_f;
-                let mut rr = floor + r_f + step;
-                while rr < first - step && out.len() < 12 {
-                    let sv = ((rr - floor) / (rt - floor)).powf(1.0 / q).clamp(0.0, 1.0);
-                    let t = sv.asin() / PI;
-                    let t = if leading { t } else { 1.0 - t };
-                    let (plane, alpha, _) = on_loop(t);
-                    let sec = section(chord(sv), thick(sv), alpha);
-                    if self_intersects(&sec) {
-                        return Err(("trailing_edge", "a section near a loop's root folds over itself: lower trailing_edge or the thickness".into()));
-                    }
-                    out.push((mirror_plane(plane), sec));
-                    step *= 2.0;
-                    rr += step;
-                }
-                Ok(out)
-            };
-            let fa = flare(&end_a, true)?;
-            let fb = flare(&end_b, false)?;
-            // The widest outlines, on the floor: what the pockets must hold.
-            base_a = fa[if embed > 0.0 { 1 } else { 0 }].1.clone();
-            base_b = fb[if embed > 0.0 { 1 } else { 0 }].1.clone();
-            let mut all: Vec<(Plane, Vec<[f64; 2]>)> = fa;
-            all.extend(sections[1..count - 1].iter().cloned());
-            all.extend(fb.into_iter().rev());
-            if all.len() > 50 {
-                return Err(("sections", "with the root fillets the loop has more than 50 sections: use fewer sections".into()));
+                out.push((mirror_plane(plane), sec));
+                step *= 2.0;
+                rr += step;
             }
-            sections = all;
+            Ok(out)
+        };
+        let (ga, gb) = (graded(true)?, graded(false)?);
+        let mut all: Vec<(Plane, Vec<[f64; 2]>)> = vec![sections[0].clone()];
+        all.extend(ga);
+        all.extend(sections[1..count - 1].iter().cloned());
+        all.extend(gb.into_iter().rev());
+        all.push(sections[count - 1].clone());
+        if all.len() > 50 {
+            return Err(("sections", "near the roots the loop needs more than 50 sections: use fewer sections".into()));
         }
+        let (end_a, end_b) = (sections[0].clone(), sections[count - 1].clone());
+        sections = all;
 
-        // Pads, in each root's standard radial plane (x along rotation). Root B's section was
-        // drawn with x against rotation; flip it into that frame.
-        let pocket_of = |pts: &[[f64; 2]], z: f64, flip: bool| -> (f64, f64, f64, f64) {
+        // The roots' footprints, in each root's standard radial plane (x along rotation). Root B's
+        // section was drawn with x against rotation; flip it into that frame.
+        let footprint = |pts: &[[f64; 2]], z: f64, flip: bool| -> (f64, f64, f64, f64) {
             let f = if flip { -1.0 } else { 1.0 };
             let moved: Vec<[f64; 2]> = pts.iter().map(|p| [f * p[0], p[1] + z]).collect();
-            let (a, b, c, d) = bounds(&moved);
-            let mg = 0.06 * (d - c).max(b - a);
-            (a - mg, b + mg, c - mg, d + mg)
+            bounds(&moved)
         };
-        let pa = pocket_of(&base_a, za, false);
-        let pb = pocket_of(&base_b, zb, true);
-        for (y0, y1, ..) in [pa, pb] {
-            if y0.abs().max(y1.abs()) >= 0.9 * rh {
-                return Err(("hub_diameter", "the loop roots are too wide for this hub: make it larger or the root chord smaller".into()));
-            }
-        }
-        // The roots' footprints on the hub, as (arc along the circumference, axial) boxes, must
-        // not overlap: a loop's own two roots, nor one loop's trailing root and the next loop's
-        // leading root.
-        // (The sections themselves, without the pockets' margin: pockets may overlap, they are
-        // only recesses, but two loop ends crossing each other make a loop the kernel refuses.)
-        let unpad = |(y0, y1, z0, z1): (f64, f64, f64, f64)| {
-            // pocket_of added 6% of the larger side to each side: take it off again.
-            let m = 0.06 / 1.12 * (z1 - z0).max(y1 - y0);
-            (y0 + m, y1 - m, z0 + m, z1 - m)
-        };
-        let foot = |th: f64, b: (f64, f64, f64, f64)| {
-            let (y0, y1, z0, z1) = unpad(b);
-            (th * rh + y0, th * rh + y1, z0, z1)
-        };
+        let pa = footprint(&end_a.1, za, false);
+        let pb = footprint(&end_b.1, zb, true);
+        // The roots, with their fillets, must not overlap on the hub, as (arc along the
+        // circumference, axial) boxes: a loop's own two roots, nor one loop's trailing root and
+        // the next loop's leading root.
+        let foot = |th: f64, (y0, y1, z0, z1): (f64, f64, f64, f64)| (th * rh + y0 - r_f, th * rh + y1 + r_f, z0 - r_f, z1 + r_f);
         let overlap = |a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)| a.0 < b.1 && b.0 < a.1 && a.2 < b.3 && b.2 < a.3;
-        let next_a = foot(ta - 2.0 * PI / f64::from(self.loops), pa);
         if overlap(foot(ta, pa), foot(tb, pb)) {
             return Err(("spread", "a loop's two roots overlap on the hub: increase spread or axial_offset, or make the root chord smaller".into()));
         }
-        if overlap(foot(tb, pb), next_a) {
+        if overlap(foot(tb, pb), foot(ta - 2.0 * PI / f64::from(self.loops), pa)) {
             return Err(("spread", "neighbouring loops' roots overlap on the hub: decrease spread, use fewer loops, or make the root chord smaller".into()));
         }
-        // Mirroring turns the pockets' angles and swaps the sides of their rectangles.
-        let pocket = |th: f64, (y0, y1, z0, z1): (f64, f64, f64, f64)| if self.mirror { (-th, -y1, -y0, z0, z1) } else { (th, y0, y1, z0, z1) };
-        let pockets = [pocket(ta, pa), pocket(tb, pb)];
+        // A point on the edge where each root extrusion meets the hub: the outline's highest
+        // point, carried in to the cylinder.
+        let pick = |(o, x, y): Plane, pts: &[[f64; 2]]| -> [f64; 3] {
+            let top = pts.iter().copied().fold(pts[0], |m, p| if p[1] > m[1] { p } else { m });
+            let w = add(o, add(scale(x, top[0]), scale(y, top[1])));
+            let r = (w[0] * w[0] + w[1] * w[1]).sqrt();
+            [w[0] * rh / r, w[1] * rh / r, w[2]]
+        };
+        let roots = [(end_a.0, end_a.1.clone(), pick(end_a.0, &end_a.1)), (end_b.0, end_b.1.clone(), pick(end_b.0, &end_b.1))];
 
+        // The hub spans both roots and their fillets, with a margin, and runs on past them.
         let (lo, hi) = (pa.2.min(pb.2), pa.3.max(pb.3));
+        let pm = 1.2 * r_f + 0.04 * (hi - lo) + 0.3;
+        let (lo, hi) = (lo - pm, hi + pm);
         let span = hi - lo;
         let len = if self.hub_length > 0.0 {
-            if self.hub_length < span + 0.2 {
-                return Err(("hub_length", format!("must be at least {:.3} mm to hold the loop roots (0 = automatic)", span + 0.2)));
+            if self.hub_length < span {
+                return Err(("hub_length", format!("must be at least {:.3} mm to hold the loop roots (0 = automatic)", span)));
             }
             self.hub_length
         } else {
-            span + 2.0 * (0.06 * span).max(0.5)
+            span + 2.0 * (0.08 * span).max(0.8)
         };
         let mid = 0.5 * (lo + hi);
         let hub_z = (mid - len / 2.0, mid + len / 2.0);
@@ -418,8 +386,10 @@ impl Toroid {
             hub_radius: rh,
             sections,
             table,
-            pockets,
-            floor,
+            roots,
+            root_depth: r_s - r_in,
+            fillet_radius: r_f,
+            r_s,
             hub_z,
             axial_extent: ext,
             warnings,
@@ -455,11 +425,15 @@ mod tests {
     }
 
     #[test]
-    fn ends_sit_on_the_pocket_floors_and_the_tip_reaches_the_diameter() {
+    fn ends_sit_just_outside_the_hub_and_the_tip_reaches_the_diameter() {
         let l = toroid().design().unwrap();
         let (o, x, y) = l.sections[0].0;
-        assert!(((o[0] * o[0] + o[1] * o[1]).sqrt() - l.floor).abs() < 1e-9);
-        assert!(l.floor < l.hub_radius);
+        assert!(((o[0] * o[0] + o[1] * o[1]).sqrt() - l.r_s).abs() < 1e-9);
+        assert!(l.r_s > l.hub_radius);
+        // The roots are the loop's end sections, extruded into the hub.
+        assert_eq!(l.roots[0].0, l.sections[0].0);
+        assert_eq!(l.roots[1].1, l.sections[l.sections.len() - 1].1);
+        assert!(l.root_depth > l.r_s - l.hub_radius);
         assert_eq!(y, Z);
         // Root A's x runs along rotation; root B's against it.
         assert!(dot(x, tangential(o[1].atan2(o[0]))) > 0.999);
@@ -488,20 +462,13 @@ mod tests {
     }
 
     #[test]
-    fn filleted_ends_flare_out_from_inside_the_pocket_floor() {
-        let plain = toroid().design().unwrap();
-        let l = Toroid { fillet: 0.5, hub_diameter: 36.0, ..toroid() }.design().unwrap();
-        assert!(l.sections.len() > plain.sections.len());
-        let r = |p: &Plane| (p.0[0] * p.0[0] + p.0[1] * p.0[1]).sqrt();
-        // Both ends: the first section a little inside the floor, the next on it, and wider
-        // than the plain root.
-        for (a, b) in [(0, 1), (l.sections.len() - 1, l.sections.len() - 2)] {
-            assert!(r(&l.sections[a].0) < l.floor && (r(&l.sections[b].0) - l.floor).abs() < 1e-9);
-            let width = |pts: &[[f64; 2]]| {
-                let (y0, y1, ..) = bounds(pts);
-                y1 - y0
-            };
-            assert!(width(&l.sections[a].1) > width(&plain.sections[if a == 0 { 0 } else { plain.sections.len() - 1 }].1));
+    fn filleted_roots_stand_clear_of_the_hub_by_more_than_the_fillet() {
+        let l = Toroid { fillet: 0.5, ..toroid() }.design().unwrap();
+        assert!(l.fillet_radius > 0.0);
+        assert!(l.r_s - l.hub_radius >= 1.5 * l.fillet_radius - 1e-9);
+        // The fillet picks lie on the hub's cylinder.
+        for (_, _, p) in &l.roots {
+            assert!(((p[0] * p[0] + p[1] * p[1]).sqrt() - l.hub_radius).abs() < 1e-9);
         }
     }
 
@@ -511,7 +478,8 @@ mod tests {
         let b = Toroid { mirror: true, ..toroid() }.design().unwrap();
         let (oa, ob) = (a.sections[5].0 .0, b.sections[5].0 .0);
         assert!((oa[1] + ob[1]).abs() < 1e-9 && (oa[0] - ob[0]).abs() < 1e-9);
-        assert!((a.pockets[0].0 + b.pockets[0].0).abs() < 1e-12);
+        let (pa, pb) = (a.roots[0].2, b.roots[0].2);
+        assert!((pa[1] + pb[1]).abs() < 1e-9 && (pa[0] - pb[0]).abs() < 1e-9);
     }
 
     #[test]
@@ -520,9 +488,9 @@ mod tests {
         assert_eq!(Toroid { spread: 1.5, ..toroid() }.design().err().map(|e| e.0), Some("spread"));
         assert_eq!(Toroid { hub_diameter: 200.0, ..toroid() }.design().err().map(|e| e.0), Some("hub_diameter"));
         assert_eq!(Toroid { sections: 5, ..toroid() }.design().err().map(|e| e.0), Some("sections"));
-        // Wide roots, close together and level: the loop's own roots collide.
-        let wide = Toroid { marine: true, loops: 5, diameter: 643.0, pitch: 553.0, spread: 0.47, offset: 51.4, ..toroid() };
-        assert_eq!(wide.design().err().map(|e| e.0), Some("spread"));
-        assert!(Toroid { offset: 200.0, ..wide }.design().is_ok());
+        // A loop's two roots close together and nearly level: they collide.
+        let close = Toroid { spread: 0.2, offset: 0.5, ..toroid() };
+        assert_eq!(close.design().err().map(|e| e.0), Some("spread"));
+        assert!(Toroid { offset: 60.0, ..close }.design().is_ok());
     }
 }

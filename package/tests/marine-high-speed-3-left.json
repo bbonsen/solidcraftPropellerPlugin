@@ -1,0 +1,22 @@
+{
+  "entry": "propeller",
+  "description": "A three-bladed left-hand high-speed propeller, 13 \u00d7 17 inch.",
+  "params": {
+    "type": "marine-high-speed",
+    "blades": 3,
+    "rotation": "left",
+    "diameter": 330,
+    "pitch": 432
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "blades": 3,
+        "rotation": "left"
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

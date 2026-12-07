@@ -39,6 +39,9 @@ pub struct Station {
     pub round_diameter: f64,
     /// Its thickness across the chord, mm; 0 makes it a circle.
     pub round_thickness: f64,
+    /// Cup: how far the trailing edge is bent towards the pressure face, as a fraction of the
+    /// chord, over the last 20% of the chord (as on high-speed marine propellers).
+    pub cup: f64,
 }
 
 impl Station {
@@ -56,6 +59,7 @@ impl Station {
             round: 0.0,
             round_diameter: 0.0,
             round_thickness: 0.0,
+            cup: 0.0,
         }
     }
 }
@@ -98,6 +102,9 @@ pub fn outline(s: &Station, n: usize, te: f64) -> Vec<[f64; 2]> {
     let foil = |x: f64, upper: bool| -> [f64; 2] {
         let yt = naca_half_thickness(s.thickness, x) + 0.5 * extra * x;
         let (yc, dyc) = naca_camber(s.camber, s.camber_pos, x);
+        // The cup bends the mean line towards the pressure face over the last 20% of the chord.
+        let k = ((x - 0.8) / 0.2).max(0.0);
+        let (yc, dyc) = (yc - s.cup * k * k, dyc - s.cup * 2.0 * k / 0.2);
         let th = dyc.atan();
         let k = if upper { 1.0 } else { -1.0 };
         [c * (x - k * yt * th.sin()), c * (yc + k * yt * th.cos())]
@@ -197,6 +204,7 @@ pub fn lerp_station(a: &Station, b: &Station, t: f64) -> Station {
         round: l(a.round, b.round),
         round_diameter: l(a.round_diameter, b.round_diameter),
         round_thickness: l(a.round_thickness, b.round_thickness),
+        cup: l(a.cup, b.cup),
     }
 }
 
@@ -242,48 +250,6 @@ pub fn smooth(knots: &[(f64, f64)], x: f64) -> f64 {
 pub fn bounds(pts: &[[f64; 2]]) -> (f64, f64, f64, f64) {
     pts.iter().fold((f64::MAX, f64::MIN, f64::MAX, f64::MIN), |(a, b, c, d), p| (a.min(p[0]), b.max(p[0]), c.min(p[1]), d.max(p[1])))
 }
-
-/// A closed outline moved outward by `d` (inward for negative `d`): each point along the
-/// bisector of its two edges' normals, by the miter length (capped at 3 `d` at sharp corners).
-pub fn offset_outline(pts: &[[f64; 2]], d: f64) -> Vec<[f64; 2]> {
-    let n = pts.len();
-    // Outward normal of an edge: right of its direction on a counter-clockwise outline.
-    let s = if area2(pts) >= 0.0 { 1.0 } else { -1.0 };
-    let normal = |a: [f64; 2], b: [f64; 2]| -> [f64; 2] {
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let l = dx.hypot(dy);
-        if l > 0.0 {
-            [s * dy / l, -s * dx / l]
-        } else {
-            [0.0, 0.0]
-        }
-    };
-    (0..n)
-        .map(|i| {
-            let (prev, cur, next) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
-            let (n1, n2) = (normal(prev, cur), normal(cur, next));
-            let m = [n1[0] + n2[0], n1[1] + n2[1]];
-            let ml = m[0].hypot(m[1]);
-            if ml < 1e-12 {
-                return cur;
-            }
-            let m = [m[0] / ml, m[1] / ml];
-            let cos = (m[0] * n1[0] + m[1] * n1[1]).max(1.0 / 3.0);
-            [cur[0] + m[0] * d / cos, cur[1] + m[1] * d / cos]
-        })
-        .collect()
-}
-
-/// The root fillet's profile: how far the outline is pushed out at height `h` above the hub
-/// face, for a fillet of radius `r` (a quarter circle, tangent to the face).
-pub fn fillet_offset(r: f64, h: f64) -> f64 {
-    let u = (r - h).clamp(0.0, r);
-    r - (r * r - u * u).sqrt()
-}
-
-/// Heights above the hub face, as fractions of the fillet radius, of the sections that shape a
-/// root fillet: close together near the face, where the fillet turns fastest.
-pub const FILLET_HEIGHTS: [f64; 5] = [0.0, 0.07, 0.22, 0.48, 1.0];
 
 /// Twice the area enclosed by a closed polygon, signed (positive counter-clockwise).
 pub fn area2(pts: &[[f64; 2]]) -> f64 {
@@ -375,23 +341,13 @@ mod tests {
     }
 
     #[test]
-    fn offset_grows_a_circle_by_the_distance() {
-        let circle: Vec<[f64; 2]> = (0..64)
-            .map(|i| {
-                let a = 2.0 * PI * f64::from(i) / 64.0;
-                [10.0 * a.cos(), 10.0 * a.sin()]
-            })
-            .collect();
-        for pts in [circle.clone(), circle.iter().rev().copied().collect()] {
-            let out = offset_outline(&pts, 2.0);
-            for p in &out {
-                let r = p[0].hypot(p[1]);
-                assert!((r - 12.0).abs() < 0.02, "{r}");
-            }
-        }
-        assert_eq!(fillet_offset(3.0, 0.0), 3.0);
-        assert_eq!(fillet_offset(3.0, 3.0), 0.0);
-        assert!((fillet_offset(3.0, 1.5) - (3.0 - (9.0f64 - 2.25).sqrt())).abs() < 1e-12);
+    fn cup_bends_the_trailing_edge_towards_the_pressure_face() {
+        let plain = Station::foil(100.0, 100.0, 0.0, 0.1);
+        let cupped = Station { cup: 0.02, ..plain.clone() };
+        let (a, b) = (outline(&plain, 20, 0.0), outline(&cupped, 20, 0.0));
+        // The trailing edge (first point) is 2% of the chord lower; the leading edge unchanged.
+        assert!((a[0][1] - b[0][1] - 2.0).abs() < 0.05, "{} {}", a[0][1], b[0][1]);
+        assert!((a[20][1] - b[20][1]).abs() < 1e-9);
     }
 
     #[test]

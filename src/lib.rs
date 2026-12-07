@@ -7,8 +7,8 @@ pub mod blade;
 pub mod design;
 pub mod toroid;
 
-use blade::{bounds, fillet_offset, offset_outline, placed, self_intersects, Station, FILLET_HEIGHTS};
-use design::{pitch_at_75, Detail, Duct, DuctedFan, Marine, Propeller, Rotor, WindTurbine};
+use blade::{bounds, placed, self_intersects, Station};
+use design::{pitch_at_75, Barrel, Detail, Duct, DuctedFan, Marine, Propeller, Rotor, WindTurbine};
 use serde_json::{json, Value};
 use std::f64::consts::PI;
 
@@ -70,6 +70,7 @@ fn flag(params: &Value, key: &'static str, default: bool) -> Result<bool, Failur
 pub enum Kind {
     Propeller,
     Marine,
+    MarineHighSpeed,
     WindTurbine,
     DuctedFan,
     Toroidal,
@@ -81,6 +82,7 @@ impl Kind {
         match entry {
             "propeller" => Some(Kind::Propeller),
             "marine" => Some(Kind::Marine),
+            "marine-high-speed" => Some(Kind::MarineHighSpeed),
             "wind-turbine" => Some(Kind::WindTurbine),
             "ducted-fan" => Some(Kind::DuctedFan),
             "toroidal" => Some(Kind::Toroidal),
@@ -196,24 +198,29 @@ pub fn design(kind: Kind, p: &Value) -> Result<(Rotor, Value), Failure> {
                 }),
             ))
         }
-        Kind::Marine => {
+        Kind::Marine | Kind::MarineHighSpeed => {
+            // A high-speed propeller: four raked, skewed, cupped blades on a through-hub-exhaust
+            // barrel. Otherwise the same B-series blades.
+            let hs = kind == Kind::MarineHighSpeed;
             let mirror = match rotation(p)? {
                 "default" | "right" => false,
                 "left" => true,
                 _ => return Err(Failure::Input("rotation", "must be right or left".into())),
             };
             let m = Marine {
-                blades: int(p, "blades", 3)?,
-                diameter: num(p, "diameter", 250.0)?,
-                pitch: num(p, "pitch", 250.0)?,
-                area_ratio: num(p, "area_ratio", 0.55)?,
-                skew: num(p, "skew", 15.0)?,
-                rake: num(p, "rake", 10.0)?,
+                blades: int(p, "blades", if hs { 4 } else { 3 })?,
+                diameter: num(p, "diameter", if hs { 356.0 } else { 250.0 })?,
+                pitch: num(p, "pitch", if hs { 483.0 } else { 250.0 })?,
+                area_ratio: num(p, "area_ratio", if hs { 0.8 } else { 0.55 })?,
+                skew: num(p, "skew", if hs { 25.0 } else { 15.0 })?,
+                rake: num(p, "rake", if hs { 15.0 } else { 10.0 })?,
                 hub_diameter: num(p, "hub_diameter", 0.0)?,
                 hub_length: num(p, "hub_length", 0.0)?,
-                bore: num(p, "bore", 0.0)?,
+                bore: num(p, "bore", if hs { 22.0 } else { 0.0 })?,
                 camber: num(p, "camber", 2.0)?,
                 thickness_scale: num(p, "thickness_scale", 1.0)?,
+                cup: num(p, "cup", if hs { 1.5 } else { 0.0 })?,
+                barrel: if hs { Some((num(p, "exhaust_diameter", 0.0)?, num(p, "shaft_hub_diameter", 0.0)?, num(p, "flare", 0.12)?)) } else { None },
                 detail: Detail { mirror, ..detail(p, 20, 16, 0.5, "")? },
             };
             let rotor = m.rotor()?;
@@ -230,6 +237,7 @@ pub fn design(kind: Kind, p: &Value) -> Result<(Rotor, Value), Failure> {
                     "skew_deg": m.skew,
                     "rake_deg": m.rake,
                     "outline_note": "Wageningen B-series chord and thickness; the outline stops at 0.99 R with a short flat tip",
+                    "cup_pct": m.cup,
                 }),
             ))
         }
@@ -297,6 +305,11 @@ fn pt3(p: [f64; 3]) -> Value {
     json!([round(p[0]), round(p[1]), round(p[2])])
 }
 
+/// A plane as `sketch.create` takes it: `{origin, x_dir, y_dir}`.
+fn plane_json(plane: ([f64; 3], [f64; 3], [f64; 3])) -> Value {
+    json!({"origin": pt3(plane.0), "x_dir": pt3(plane.1), "y_dir": pt3(plane.2)})
+}
+
 /// Sketch one closed section on a plane given as `{origin, x_dir, y_dir}`.
 fn sketch_section(host: &mut dyn Host, name: &str, plane: ([f64; 3], [f64; 3], [f64; 3]), pts: &[[f64; 2]], curve: Curve) -> Result<(), Failure> {
     host.run("sketch.create", json!({"name": name, "plane": {"origin": pt3(plane.0), "x_dir": pt3(plane.1), "y_dir": pt3(plane.2)}}))?;
@@ -335,6 +348,53 @@ fn ring(host: &mut dyn Host, name: &str, body: &str, z: f64, outer: f64, inner: 
     Ok(())
 }
 
+/// A through-hub-exhaust barrel (`body`, new): revolved from its profile, a tube of radius `rh`
+/// from `z.0` to `z.1` round the exhaust passage, chamfered at the front and flaring out aft of
+/// `z.0`; inside it, ribs holding a shaft hub with the bore.
+fn barrel(host: &mut dyn Host, body: &str, b: &Barrel, rh: f64, bore: f64, z: (f64, f64)) -> Result<(), Failure> {
+    let re = b.exhaust_radius;
+    let (front, aft) = (z.1, z.0);
+    let flare_len = 0.55 * rh;
+    let rf = rh * (1.0 + b.flare);
+    let chamfer = 0.05 * rh;
+    // The profile in the XZ plane, as (radius, height): sketch y is -Z there.
+    let mut prof: Vec<[f64; 2]> = vec![[re, front], [rh - chamfer, front], [rh, front - chamfer], [rh, aft]];
+    for k in 1..=8 {
+        let u = f64::from(k) / 8.0;
+        prof.push([rh + (rf - rh) * u * u, aft - flare_len * u]);
+    }
+    prof.push([re, aft - flare_len]);
+    let pts: Vec<Value> = prof.iter().map(|p| pt2([p[0], -p[1]])).collect();
+    let name = format!("{body} barrel profile");
+    host.run("sketch.create", json!({"plane": "XZ", "name": name}))?;
+    host.run("sketch.line", json!({"points": pts, "closed": true}))?;
+    host.run("sketch.finish", json!({}))?;
+    host.run("solid.revolve", json!({"sketch": name, "axis": "Z", "operation": "new", "body_name": body, "name": format!("{body} barrel")}))?;
+    // The ribs: from inside the shaft hub out into the barrel's wall, the length of the blades'
+    // roots, one sketched and the others patterned.
+    let rs = b.shaft_hub_radius;
+    let t = (0.12 * re).max(1.5);
+    let (r0, r1) = (0.6 * rs, re + 0.4 * (rh - re));
+    let rib = format!("{body} rib");
+    host.run("sketch.create", json!({"plane": "XY", "name": rib, "offset": round(aft)}))?;
+    host.run("sketch.line", json!({"points": [pt2([r0, -t / 2.0]), pt2([r1, -t / 2.0]), pt2([r1, t / 2.0]), pt2([r0, t / 2.0])], "closed": true}))?;
+    host.run("sketch.finish", json!({}))?;
+    host.run("solid.extrude", json!({"sketch": rib, "distance": round(front - aft), "operation": "join", "targets": [body], "name": rib}))?;
+    if b.ribs > 1 {
+        host.run("solid.pattern.circular", json!({"features": [rib], "axis": "Z", "count": b.ribs, "name": format!("{body} ribs")}))?;
+    }
+    // The shaft hub, with the bore.
+    let hub = format!("{body} shaft hub");
+    host.run("sketch.create", json!({"plane": "XY", "name": hub, "offset": round(aft)}))?;
+    host.run("sketch.circle.center", json!({"center": [0.0, 0.0], "diameter": round(2.0 * rs)}))?;
+    if bore > 0.0 {
+        host.run("sketch.circle.center", json!({"center": [0.0, 0.0], "diameter": round(bore)}))?;
+    }
+    host.run("sketch.finish", json!({}))?;
+    host.run("solid.extrude", json!({"sketch": hub, "distance": round(front - aft), "operation": "join", "targets": [body], "name": hub}))?;
+    Ok(())
+}
+
 /// Build a rotor. Every check runs before the first command.
 pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve, fillet: f64) -> Result<Value, Failure> {
     let n = rotor.points;
@@ -351,127 +411,101 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve, fillet: f64
             ));
         }
     }
-    // Each blade stands on a flat cut into the hub, like the flat on a motor shaft, and its loft
-    // starts on that flat face. A lofted root crossing the hub's cylinder gives SolidCraft's
-    // kernel a near-cusp it refuses; starting on a plane avoids it, and a flat cut into the hub
-    // (rather than a block standing out of it) leaves nothing proud of the hub.
-    // `flat`: the flat's distance from the axis.
-    let mut flat = None;
+    // The root: the blade's loft stops at `r_s`, just outside the hub, where its root section's
+    // plane clears the hub's cylinder. That same section is extruded straight down into the hub,
+    // and a fillet rounds the corner where the extrusion meets the hub's cylinder. (A loft that
+    // itself crosses the cylinder gives SolidCraft's kernel an intersection it often refuses; a
+    // straight extrusion meets the cylinder cleanly, and a fillet can round that edge.)
+    // `root`: (r_s, the extrusion's inner end, the fillet's radius, a point on each edge to round).
+    let mut root: Option<(f64, f64, f64, Vec<Value>)> = None;
     let mut w = 0.0;
     let mut hub_z = (0.0, 0.0);
-    let mut lofted: Vec<(f64, usize)> = Vec::with_capacity(sections.len() + FILLET_HEIGHTS.len());
-    // The root fillet: sections just above the hub face, the root outline pushed out along a
-    // quarter circle of radius `r_f` (a fraction `fillet` of the root's thickness), so the blade
-    // flares into the hub. (heights above the face, as fractions of r_f, and section indices.)
+    let mut lofted: Vec<(f64, usize)> = Vec::with_capacity(sections.len() + 8);
     let s0 = &rotor.stations[0];
     let root_thickness = if s0.round >= 1.0 && s0.round_thickness > 0.0 { s0.round_thickness } else { s0.thickness * s0.chord };
     let rh = rotor.hub_radius;
-    let r_f = if rotor.hub {
-        // No bigger than the hub has room for: the flared root must still sit on a flat.
-        let (y0, y1, z0, z1) = bounds(&sections[0]);
-        let wy = y0.abs().max(y1.abs()) + 0.06 * (z1 - z0).max(y1 - y0);
-        let room = ((0.9 * rh - 0.02 * rh) / 1.15 - wy) / 1.06;
-        (fillet * root_thickness).min(room.max(0.0))
-    } else {
-        0.0
-    };
-    let mut flare: Vec<(f64, usize)> = Vec::new();
-    if r_f > 0.0 {
-        for h in FILLET_HEIGHTS.iter().take(FILLET_HEIGHTS.len() - 1) {
-            let pts = offset_outline(&sections[0], fillet_offset(r_f, h * r_f));
-            if self_intersects(&pts) {
-                return Err(Failure::Input("root_fillet", "the root fillet folds the root's outline: make it smaller".into()));
-            }
-            sections.push(pts);
-            flare.push((*h, sections.len() - 1));
-        }
-    }
-    // The widest section at the root, which the flat must hold.
-    let widest = flare.first().map_or(0, |f| f.1);
+    let mut r_f = 0.0;
     if rotor.hub {
-        let (y0, y1, z0, z1) = bounds(&sections[widest]);
-        let m = 0.06 * (z1 - z0).max(y1 - y0);
-        let (z0, z1) = (z0 - m, z1 + m);
-        // The flat is a little wider than the root, so the root sits wholly on it.
-        let wf = 1.15 * (y0.abs().max(y1.abs()) + m) + 0.02 * rh;
-        if wf >= 0.95 * rh {
+        let (y0, y1, z0, z1) = bounds(&sections[0]);
+        let wy = y0.abs().max(y1.abs());
+        if wy >= 0.9 * rh {
             return Err(Failure::Input(
                 "hub_diameter",
-                format!(
-                    "the blade roots are {:.3} mm across; make the hub diameter more than {:.3} mm or the root chord smaller",
-                    2.0 * wf / 1.15,
-                    2.0 * wf / 0.95
-                ),
+                format!("the blade roots are {:.3} mm across; make the hub diameter more than {:.3} mm or the root chord smaller", 2.0 * wy, 2.0 * wy / 0.9),
             ));
         }
-        let a = (rh * rh - wf * wf).sqrt();
-        let wall = rotor.bore / 2.0 + 0.25 * (rh - rotor.bore / 2.0);
-        if a < wall {
-            return Err(Failure::Input(
-                "bore",
-                "the flats for the blade roots would cut too close to the bore: make the bore or the root chord smaller, or the hub larger".into(),
-            ));
-        }
-        w = wf;
-        // The loft starts with the root section on the flat and goes on from the first station
-        // clear of it.
-        // The flared base also reaches a little way down into the hub, so the blade and the hub
-        // overlap and the union crosses the flat cleanly: a fillet tangent to the flat would
-        // only touch it, which SolidCraft's boolean refuses.
-        if let Some(&(_, base)) = flare.first() {
-            let e = (0.3 * r_f).min(0.5 * (a - (rotor.bore / 2.0 + 0.25 * (rh - rotor.bore / 2.0))).max(0.0));
-            if e > 0.0 {
-                lofted.push((a - e, base));
+        w = wy;
+        // Just clear of the cylinder (a plane touching it along a line is a contact the kernel
+        // handles badly), and deep enough inside that the extrusion's end is wholly in the hub.
+        let inside = (rh * rh - wy * wy).sqrt();
+        let r_in = if let Some(b) = &rotor.barrel {
+            // In a barrel the root ends inside the barrel's wall, clear of the exhaust passage.
+            if inside - b.exhaust_radius < 0.1 * rh {
+                return Err(Failure::Input(
+                    "exhaust_diameter",
+                    "the barrel's wall is too thin for these blade roots: make the exhaust smaller, the hub larger or the root chord smaller".into(),
+                ));
             }
-        }
-        for &(h, i) in &flare {
-            lofted.push((a + h * r_f, i));
-        }
-        lofted.push((a + r_f, 0));
+            0.5 * (b.exhaust_radius + inside)
+        } else {
+            let r_in = 0.9 * inside;
+            let wall = rotor.bore / 2.0 + 0.15 * (rh - rotor.bore / 2.0);
+            if r_in < wall {
+                return Err(Failure::Input("bore", "the blade roots would reach the bore: make the bore or the root chord smaller, or the hub larger".into()));
+            }
+            r_in
+        };
+        // The fillet: a fraction of the root's thickness, and no bigger than the hub can take.
+        r_f = (fillet * root_thickness).min(0.3 * rh).min(0.5 * (rh - wy));
+        // The extrusion stands out of the hub far enough for the fillet to fit on its sides.
+        let r_s = rh + (1.5 * r_f).max((0.02 * rh).max(0.2));
+        // A point on each edge where the extrusion's sides meet the cylinder: each side face's
+        // middle, carried in to the cylinder.
+        // The extrusion's side is one smooth closed spline, so the edge is one tangent chain:
+        // one point on it is enough, the outline's highest point carried in to the cylinder.
+        let pts = &sections[0];
+        let top = pts.iter().copied().fold(pts[0], |m, p| if p[1] > m[1] { p } else { m });
+        let picks: Vec<Value> = vec![pt3([(rh * rh - top[0] * top[0]).max(0.0).sqrt(), top[0], top[1]])];
+        // The loft: the root section at r_s, then sections whose spacing doubles out to the
+        // first station clear of it, so its spacing grows gradually and it does not overshoot.
+        lofted.push((r_s, 0));
         let last = rotor.stations.len() - 1;
-        let clear = (rh + 0.03 * (rotor.radius - rh)).max(a + r_f + 0.03 * (rotor.radius - rh));
+        let clear = r_s + 0.03 * (rotor.radius - rh);
         let next = rotor.stations.iter().enumerate().skip(1).find(|(i, s)| *i == last || s.r > clear).map(|(i, _)| i).unwrap_or(last);
-        if r_f > 0.0 {
-            // From the fillet's top to the next station, sections whose spacing doubles each
-            // time, so the loft's spacing grows gradually and it does not overshoot into the hub.
-            let (start, end) = (a + r_f, rotor.stations[next].r);
-            let mut step = 0.52 * r_f;
-            let mut r = start + step;
-            while r < end - step && lofted.len() < 40 {
-                let t = (r - start) / (end - start);
-                let st = blade::lerp_station(&Station { r: start, ..rotor.stations[0].clone() }, &rotor.stations[next], t);
-                sections.push(placed(&st, n, te, rotor.suction_up, rotor.mirror));
-                lofted.push((r, sections.len() - 1));
-                step *= 2.0;
-                r += step;
-            }
+        let (start, end) = (r_s, rotor.stations[next].r);
+        let mut step = 0.06 * (end - start);
+        let mut r = start + step;
+        while r < end - step && lofted.len() < 8 {
+            let t = (r - start) / (end - start);
+            let st = blade::lerp_station(&Station { r: start, ..rotor.stations[0].clone() }, &rotor.stations[next], t);
+            sections.push(placed(&st, n, te, rotor.suction_up, rotor.mirror));
+            lofted.push((r, sections.len() - 1));
+            step *= 2.0;
+            r += step;
         }
         lofted.extend(rotor.stations.iter().enumerate().skip(next).filter(|(i, s)| *i == last || s.r > clear).map(|(i, s)| (s.r, i)));
         if rotor.stations[last].r <= clear || lofted.len() < 3 {
             return Err(Failure::Input("hub_diameter", "the blade roots are too wide for this hub: make the hub larger or the root chord smaller".into()));
         }
-        // The pocket: as long along the axis as every root section inside the hub's radius, with
-        // a margin, so the root never touches its end walls. The hub runs on past it at both
-        // ends, so its rims stay round.
-        let (pz0, pz1) = lofted.iter().filter(|(r, _)| *r <= rh * 1.02).fold((z0, z1), |(lo, hi), &(_, i)| {
-            let (_, _, a, b) = bounds(&sections[i]);
-            (lo.min(a), hi.max(b))
-        });
-        let pm = 0.04 * (pz1 - pz0) + 0.3;
-        let (pz0, pz1) = (pz0 - pm, pz1 + pm);
+        // The hub spans the root and its fillet, with a margin, and runs on past them.
+        let pm = 1.2 * r_f + 0.04 * (z1 - z0) + 0.3;
+        let (pz0, pz1) = (z0 - pm, z1 + pm);
         let span = pz1 - pz0;
-        let boss = (0.12 * span).max(0.8);
+        let boss = (0.08 * span).max(0.8);
         let len = if rotor.hub_length > 0.0 {
-            if rotor.hub_length < span + 0.4 {
-                return Err(Failure::Input("hub_length", format!("must be at least {:.3} mm to hold the blade roots (0 = automatic)", span + 0.4)));
+            if rotor.hub_length < span {
+                return Err(Failure::Input("hub_length", format!("must be at least {:.3} mm to hold the blade roots (0 = automatic)", span)));
             }
             rotor.hub_length
+        } else if rotor.barrel.is_some() {
+            // A barrel is long: at least 0.9 times its diameter (its aft flare comes on top).
+            (span + 2.0 * boss).max(1.8 * rh)
         } else {
             span + 2.0 * boss
         };
         let mid = 0.5 * (pz0 + pz1);
         hub_z = (mid - len / 2.0, mid + len / 2.0);
-        flat = Some((a, pz0, pz1));
+        root = Some((r_s, r_in, r_f, picks));
     } else {
         lofted.extend(rotor.stations.iter().enumerate().map(|(i, s)| (s.r, i)));
     }
@@ -495,7 +529,8 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve, fillet: f64
         None => None,
     };
 
-    // Host calls: the hub (4), the flat (4), each section (4), the loft, the pattern, the duct
+    // Host calls: the hub (4), the root's extrusion and fillet (2), each section (4), the loft,
+    // the pattern, the duct
     // (4), and a few progress and cancel checks.
     let calls = 4 + 4 + 4 * loft_count + 2 + 4 + 8;
     if calls > MAX_HOST_CALLS {
@@ -506,24 +541,16 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve, fillet: f64
     let mut bodies = vec![body.clone()];
     if rotor.hub {
         host.progress(0.02, "hub");
-        ring(host, &format!("{body} hub"), &body, hub_z.0, 2.0 * rh, rotor.bore, hub_z.1 - hub_z.0)?;
+        match &rotor.barrel {
+            Some(b) => barrel(host, &body, b, rh, rotor.bore, hub_z)?,
+            None => ring(host, &format!("{body} hub"), &body, hub_z.0, 2.0 * rh, rotor.bore, hub_z.1 - hub_z.0)?,
+        }
     }
-    // One blade, on +X: its flat and its loft. A circular pattern of those two features makes
-    // the others and joins them to the same body.
+    // One blade, on +X: its root extrusion, its loft and its root fillet. A circular pattern of
+    // those features makes the others and joins them to the same body.
     let blade_name = format!("{body} blade");
-    let flat_name = format!("{body} blade pocket");
-    if let Some((a, pz0, pz1)) = flat {
-        // Cut a pocket into the hub beyond the plane `a` from the axis: only as wide as the plane
-        // meets the hub's circle, only as deep as the hub, and only as long as the roots need,
-        // so the hub stays round past it and the pattern's copies do not clip neighbouring roots.
-        let (o, x, y) = blade::plane(a, 0.0);
-        let half = (rh * rh - a * a).sqrt() * 1.02 + 0.1;
-        let (y0, y1, z0, z1) = (-half, half, pz0, pz1);
-        host.run("sketch.create", json!({"name": flat_name, "plane": {"origin": pt3(o), "x_dir": pt3(x), "y_dir": pt3(y)}}))?;
-        host.run("sketch.line", json!({"points": [pt2([y0, z0]), pt2([y1, z0]), pt2([y1, z1]), pt2([y0, z1])], "closed": true}))?;
-        host.run("sketch.finish", json!({}))?;
-        host.run("solid.extrude", json!({"sketch": flat_name, "distance": round(rh - a + 0.2), "operation": "cut", "targets": [body], "name": flat_name}))?;
-    }
+    let root_name = format!("{body} blade root");
+    let fillet_name = format!("{body} blade root fillet");
     let mut names = Vec::with_capacity(loft_count);
     for (j, &(r, i)) in lofted.iter().enumerate() {
         if j % 8 == 0 {
@@ -534,6 +561,22 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve, fillet: f64
         }
         let name = format!("{body} section {}", j + 1);
         sketch_section(host, &name, blade::plane(r, 0.0), &sections[i], curve)?;
+        if j == 0 {
+            if let Some((r_s, r_in, ..)) = &root {
+                // The root, extruded straight in towards the axis: the root outline as one smooth
+                // closed spline (no corners, so it meets the hub in one smooth edge the fillet can
+                // follow), on the same plane as the loft's first section, which it contains.
+                let root_sketch = format!("{body} root profile");
+                let pts: Vec<Value> = sections[i].iter().map(|p| pt2(*p)).collect();
+                host.run("sketch.create", json!({"name": root_sketch, "plane": plane_json(blade::plane(*r_s, 0.0))}))?;
+                host.run("sketch.spline.fit_point", json!({"points": pts, "periodic": true}))?;
+                host.run("sketch.finish", json!({}))?;
+                host.run(
+                    "solid.extrude",
+                    json!({"sketch": root_sketch, "distance": round(r_s - r_in), "direction": "negative", "operation": "join", "targets": [body], "name": root_name}),
+                )?;
+            }
+        }
         names.push(json!({"sketch": name}));
     }
     host.progress(0.7, "lofting the blade");
@@ -546,12 +589,20 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve, fillet: f64
         loft["body_name"] = json!(body);
     }
     host.run("solid.loft", loft)?;
+    let mut features = vec![];
+    if let Some((_, _, r_f, picks)) = &root {
+        features.push(json!(root_name));
+        features.push(json!(blade_name));
+        if *r_f > 0.0 {
+            host.progress(0.75, "filleting the root");
+            host.run("solid.fillet", json!({"edges": picks, "radius": round(*r_f), "body": body, "name": fillet_name}))?;
+            features.push(json!(fillet_name));
+        }
+    } else {
+        features.push(json!(blade_name));
+    }
     if blades > 1 {
         host.progress(0.8, "the other blades");
-        let mut features = vec![json!(blade_name)];
-        if flat.is_some() {
-            features.insert(0, json!(flat_name));
-        }
         host.run("solid.pattern.circular", json!({"features": features, "axis": "Z", "count": blades, "name": format!("{body} blades")}))?;
     }
     if let Some((inner, outer, z, len)) = duct {
@@ -644,7 +695,8 @@ pub fn toroid_design(marine: bool, p: &Value) -> Result<toroid::Toroid, Failure>
     })
 }
 
-/// Build a toroidal propeller: the hub, one loop (a pocket for each root and a loft between them),
+/// Build a toroidal propeller: the hub, one loop (a root extrusion at each end, a loft between
+/// them and fillets where the roots meet the hub),
 /// and a circular pattern for the other loops.
 pub fn build_toroid(host: &mut dyn Host, t: &toroid::Toroid, curve: Curve) -> Result<Value, Failure> {
     let l = t.design()?;
@@ -657,15 +709,25 @@ pub fn build_toroid(host: &mut dyn Host, t: &toroid::Toroid, curve: Curve) -> Re
     host.progress(0.02, "hub");
     ring(host, &format!("{body} hub"), &body, l.hub_z.0, 2.0 * rh, t.bore, l.hub_z.1 - l.hub_z.0)?;
     let mut features = Vec::new();
-    // A pocket for each root, cut into the hub from its floor outwards; the loop's ends stand on
-    // the floors, so nothing stands proud of the hub.
-    for (i, (angle, y0, y1, z0, z1)) in l.pockets.iter().copied().enumerate() {
-        let name = format!("{body} {} pocket", if i == 0 { "leading" } else { "trailing" });
-        let (o, x, y) = blade::plane(l.floor, angle);
-        host.run("sketch.create", json!({"name": name, "plane": {"origin": pt3(o), "x_dir": pt3(x), "y_dir": pt3(y)}}))?;
-        host.run("sketch.line", json!({"points": [pt2([y0, z0]), pt2([y1, z0]), pt2([y1, z1]), pt2([y0, z1])], "closed": true}))?;
+    // Each root: its end section as one smooth closed spline, extruded straight in towards the
+    // axis, so it meets the hub in one smooth edge for the fillet.
+    for (i, (plane, pts, _)) in l.roots.iter().enumerate() {
+        let side = if i == 0 { "leading" } else { "trailing" };
+        let (sketch, name) = (format!("{body} {side} root profile"), format!("{body} {side} root"));
+        let list: Vec<Value> = pts.iter().map(|p| pt2(*p)).collect();
+        host.run("sketch.create", json!({"name": sketch, "plane": plane_json(*plane)}))?;
+        host.run("sketch.spline.fit_point", json!({"points": list, "periodic": true}))?;
         host.run("sketch.finish", json!({}))?;
-        host.run("solid.extrude", json!({"sketch": name, "distance": round(rh - l.floor + 0.2), "operation": "cut", "targets": [body], "name": name}))?;
+        // In towards the axis: against the plane's normal when it faces outwards (the leading
+        // root), along it when it faces inwards (the trailing root's x runs against rotation).
+        let (o, x, y) = *plane;
+        let normal = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+        let outward = normal[0] * o[0] + normal[1] * o[1] > 0.0;
+        let direction = if outward { "negative" } else { "positive" };
+        host.run(
+            "solid.extrude",
+            json!({"sketch": sketch, "distance": round(l.root_depth), "direction": direction, "operation": "join", "targets": [body], "name": name}),
+        )?;
         features.push(json!(name));
     }
     let mut names = Vec::with_capacity(l.sections.len());
@@ -684,6 +746,13 @@ pub fn build_toroid(host: &mut dyn Host, t: &toroid::Toroid, curve: Curve) -> Re
     let loop_name = format!("{body} loop");
     host.run("solid.loft", json!({"sections": names, "operation": "join", "targets": [body], "name": loop_name}))?;
     features.push(json!(loop_name));
+    if l.fillet_radius > 0.0 {
+        host.progress(0.78, "filleting the roots");
+        let fillet_name = format!("{body} root fillets");
+        let picks: Vec<Value> = l.roots.iter().map(|(_, _, p)| pt3(*p)).collect();
+        host.run("solid.fillet", json!({"edges": picks, "radius": round(l.fillet_radius), "body": body, "name": fillet_name}))?;
+        features.push(json!(fillet_name));
+    }
     if t.loops > 1 {
         host.progress(0.85, "the other loops");
         host.run("solid.pattern.circular", json!({"features": features, "axis": "Z", "count": t.loops, "name": format!("{body} loops")}))?;
@@ -710,6 +779,7 @@ pub fn build_toroid(host: &mut dyn Host, t: &toroid::Toroid, curve: Curve) -> Re
         "root_chord_mm": t.auto_root_chord(),
         "tip_chord_mm": t.auto_tip_chord(),
         "spread_deg": t.spread * 360.0 / f64::from(t.loops),
+        "root_fillet_mm": l.fillet_radius,
         "axial_extent_mm": [round(l.axial_extent.0), round(l.axial_extent.1)],
         "rotation": match (t.marine, t.mirror) { (false, false) => "ccw", (false, true) => "cw", (true, false) => "right", (true, true) => "left" },
         "rotation_note": if t.marine {
@@ -729,7 +799,7 @@ pub fn build_toroid(host: &mut dyn Host, t: &toroid::Toroid, curve: Curve) -> Re
 pub const ENTRY: &str = "propeller";
 
 /// The `type` values, in the order the dialog offers them.
-pub const TYPES: [&str; 6] = ["propeller", "marine", "toroidal", "toroidal-marine", "ducted-fan", "wind-turbine"];
+pub const TYPES: [&str; 7] = ["propeller", "marine", "marine-high-speed", "toroidal", "toroidal-marine", "ducted-fan", "wind-turbine"];
 
 /// Run the plugin's entry: build what its `type` field asks for.
 pub fn run_entry(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value, Failure> {
@@ -741,19 +811,6 @@ pub fn run_entry(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Val
     let mut out = build(host, kind, params)?;
     out["type"] = json!(ty);
     Ok(out)
-}
-
-/// The half-width of the flat a rotor's blade roots need on its hub (with their fillet), as
-/// `build_rotor` works it out.
-fn flat_half_width(rotor: &Rotor, fillet: f64) -> f64 {
-    let s0 = &rotor.stations[0];
-    let root = placed(s0, rotor.points, rotor.trailing_edge, rotor.suction_up, rotor.mirror);
-    let thick = if s0.round >= 1.0 && s0.round_thickness > 0.0 { s0.round_thickness } else { s0.thickness * s0.chord };
-    let r_f = fillet * thick;
-    let widest = if r_f > 0.0 { offset_outline(&root, fillet_offset(r_f, 0.0)) } else { root };
-    let (y0, y1, z0, z1) = bounds(&widest);
-    let m = 0.06 * (z1 - z0).max(y1 - y0);
-    1.15 * (y0.abs().max(y1.abs()) + m) + 0.02 * rotor.hub_radius
 }
 
 /// Build one kind of rotor. `params` is the entry's JSON input.
@@ -786,23 +843,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
     if !(0.0..=1.5).contains(&fillet) {
         return Err(Failure::Input("root_fillet", "must be 0 (none) to 1.5 times the root's thickness".into()));
     }
-    let (mut rotor, mut facts) = design(kind, params)?;
-    // An automatic hub grows until each blade's flat (with its fillet) takes at most 60% of the
-    // hub's radius, so the hub stays round between the blades, within a limit.
-    if rotor.hub && num(params, "hub_diameter", 0.0)? == 0.0 {
-        let mut params = params.clone();
-        // At most 1.4 times the type's usual hub: past that, the fillet shrinks to fit instead
-        // (a bigger marine hub moves the root out to where the blade is wider still).
-        let limit = 1.4 * rotor.hub_radius;
-        for _ in 0..4 {
-            let need = (flat_half_width(&rotor, fillet) / 0.6).min(limit);
-            if need <= rotor.hub_radius * 1.001 {
-                break;
-            }
-            params["hub_diameter"] = json!((2.0 * need * 10.0).ceil() / 10.0);
-            (rotor, facts) = design(kind, &params)?;
-        }
-    }
+    let (rotor, facts) = design(kind, params)?;
     let mut out = build_rotor(host, &rotor, curve, fillet)?;
     if let (Some(o), Value::Object(f)) = (out.as_object_mut(), facts) {
         o.extend(f);
@@ -909,10 +950,11 @@ mod tests {
             assert_eq!(count(&h, "sketch.create"), count(&h, "sketch.finish"));
             let pattern = &h.0.iter().find(|(c, _)| c == "solid.pattern.circular").unwrap_or_else(|| panic!("{kind:?}")).1;
             assert_eq!(pattern["count"], json!(3));
-            // Both pads and the loop are patterned.
-            assert_eq!(pattern["features"].as_array().map(Vec::len), Some(3));
+            // Both root extrusions, the loop and the root fillets are patterned.
+            assert_eq!(pattern["features"].as_array().map(Vec::len), Some(4));
+            assert_eq!(count(&h, "solid.fillet"), 1);
             let loft = &h.0.iter().find(|(c, _)| c == "solid.loft").unwrap_or_else(|| panic!("{kind:?}")).1;
-            // 25 round the loop, plus each end's fillet sections.
+            // 25 round the loop, plus graded sections near each root.
             assert!(loft["sections"].as_array().map_or(0, Vec::len) > 25);
             assert_eq!(loft["operation"], json!("join"));
             assert_eq!(out["loops"], json!(3));
@@ -930,33 +972,43 @@ mod tests {
         r.unwrap();
         let cmds: Vec<&str> = h.0.iter().map(|(c, _)| c.as_str()).collect();
         assert_eq!(&cmds[..5], ["sketch.create", "sketch.circle.center", "sketch.circle.center", "sketch.finish", "solid.extrude"]);
-        // The flat, sketched and cut into the hub, then the sections, the loft, the pattern.
-        assert_eq!(&cmds[5..9], ["sketch.create", "sketch.line", "sketch.finish", "solid.extrude"]);
-        assert_eq!(h.0[8].1["operation"], json!("cut"));
-        // The flat's distance from the axis, and the loft's first sections: the flared base a
-        // little inside it (overlapping the hub), then on it, then rising through the fillet.
-        let flat = h.0[5].1["plane"]["origin"][0].as_f64().unwrap();
+        let hub = h.0[1].1["diameter"].as_f64().unwrap() / 2.0;
+        // The loft's first section, a closed polyline just outside the hub...
+        assert_eq!(&cmds[5..8], ["sketch.create", "sketch.line", "sketch.finish"]);
+        assert_eq!(h.0[6].1["closed"], json!(true));
+        // ...then the root: that outline as one smooth closed spline on the same plane, extruded
+        // in towards the axis and joined to the hub.
+        assert_eq!(&cmds[8..12], ["sketch.create", "sketch.spline.fit_point", "sketch.finish", "solid.extrude"]);
+        assert_eq!(h.0[8].1["plane"], h.0[5].1["plane"]);
+        assert_eq!(h.0[9].1["periodic"], json!(true));
+        assert_eq!(h.0[9].1["points"], h.0[6].1["points"]);
+        assert_eq!(h.0[11].1["direction"], json!("negative"));
+        assert_eq!(h.0[11].1["operation"], json!("join"));
         let radii: Vec<f64> =
             h.0.iter()
                 .filter(|(c, a)| c == "sketch.create" && a["name"].as_str().is_some_and(|n| n.contains("section")))
                 .map(|(_, a)| a["plane"]["origin"][0].as_f64().unwrap())
                 .collect();
-        assert!(radii[0] < flat && (radii[1] - flat).abs() < 1e-6, "{flat} {radii:?}");
+        assert!(radii[0] > hub, "{hub} {radii:?}");
         assert!(radii.windows(2).all(|w| w[1] > w[0]), "{radii:?}");
-        // Each section: a sketch with one closed polyline (the default outline).
-        let one = ["sketch.create", "sketch.line", "sketch.finish"];
-        assert_eq!(&cmds[9..12], one);
-        assert_eq!(h.0[10].1["closed"], json!(true));
-        let loft = &h.0[cmds.len() - 2].1;
-        let sections = loft["sections"].as_array().map_or(0, Vec::len);
-        assert_eq!(sections, radii.len());
-        assert_eq!(cmds.len(), 9 + sections * 3 + 2);
+        // The extrusion reaches inside the hub.
+        assert!(radii[0] - h.0[11].1["distance"].as_f64().unwrap() < hub);
+        // Then the loft, the root fillet (its edge on the hub's cylinder) and the pattern.
+        let n = cmds.len();
+        assert_eq!(&cmds[n - 3..], ["solid.loft", "solid.fillet", "solid.pattern.circular"]);
+        let (loft, fillet, pattern) = (&h.0[n - 3].1, &h.0[n - 2].1, &h.0[n - 1].1);
+        assert_eq!(loft["sections"].as_array().map_or(0, Vec::len), radii.len());
         assert_eq!(loft["operation"], json!("join"));
-        let pattern = &h.0[cmds.len() - 1].1;
-        assert_eq!(pattern["features"], json!([h.0[8].1["name"], loft["name"]]));
-        // Without a fillet the loft starts on the flat.
+        let e = &fillet["edges"][0];
+        assert!((e[0].as_f64().unwrap().hypot(e[1].as_f64().unwrap()) - hub).abs() < 1e-5);
+        // The loft starts far enough out for the fillet to fit on the extrusion's sides.
+        assert!(radii[0] - hub >= 1.5 * fillet["radius"].as_f64().unwrap() - 1e-6);
+        assert_eq!(pattern["features"], json!([h.0[11].1["name"], loft["name"], fillet["name"]]));
+        assert_eq!(n, 5 + 3 * radii.len() + 4 + 3);
+        // Without a fillet: no fillet step, and a pattern of the root and the loft.
         let (h, _) = run(Kind::Propeller, json!({"sections": 5, "root_fillet": 0}));
-        assert!((h.0[9].1["plane"]["origin"][0].as_f64().unwrap() - h.0[5].1["plane"]["origin"][0].as_f64().unwrap()).abs() < 1e-6);
+        assert_eq!(count(&h, "solid.fillet"), 0);
+        assert_eq!(h.0.last().unwrap().1["features"].as_array().map(Vec::len), Some(2));
     }
 
     #[test]
@@ -1039,10 +1091,12 @@ mod tests {
 
     #[test]
     fn polyline_by_default_and_spline_closure() {
+        // By default only the root's profile is a spline (closed, periodic); the sections are
+        // polylines.
         let (h, _) = run(Kind::Propeller, json!({"sections": 4}));
-        assert_eq!(count(&h, "sketch.spline.fit_point"), 0);
+        assert!(h.0.iter().filter(|(c, _)| c == "sketch.spline.fit_point").all(|(_, a)| a["periodic"] == json!(true)));
         let (h, _) = run(Kind::Propeller, json!({"section_curve": "spline", "sections": 4}));
-        let (spline, line) = (&h.0[10].1["points"], &h.0[11].1["points"]);
+        let (spline, line) = (&h.0[6].1["points"], &h.0[7].1["points"]);
         let n = spline.as_array().unwrap().len();
         assert_eq!(line[0], spline[n - 1]);
         assert_eq!(line[1], spline[0]);
@@ -1052,7 +1106,7 @@ mod tests {
     fn rotation_mirrors() {
         let (a, _) = run(Kind::Propeller, json!({"sections": 4, "section_curve": "spline"}));
         let (b, _) = run(Kind::Propeller, json!({"sections": 4, "section_curve": "spline", "rotation": "cw"}));
-        let (pa, pb) = (&a.0[10].1["points"][16], &b.0[10].1["points"][16]);
+        let (pa, pb) = (&a.0[6].1["points"][16], &b.0[6].1["points"][16]);
         assert!((pa[0].as_f64().unwrap() + pb[0].as_f64().unwrap()).abs() < 1e-9);
         assert_eq!(pa[1], pb[1]);
     }

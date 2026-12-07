@@ -3,11 +3,8 @@
   "description": "Loop roots that would cross on the hub are refused.",
   "params": {
     "type": "toroidal-marine",
-    "loops": 5,
-    "diameter": 643,
-    "pitch": 553,
-    "spread": 0.47,
-    "axial_offset": 51.4
+    "spread": 0.2,
+    "axial_offset": 0.5
   },
   "expect": {
     "error": "invalid_input"

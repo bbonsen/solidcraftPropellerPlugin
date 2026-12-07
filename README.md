@@ -8,9 +8,10 @@ and shows only the fields that type uses, each with that type's default:
 
 | Type | For | Builds it as |
 |---|---|---|
-| Propeller | Drones, RC models, light aircraft | A hub, extruded; one blade, lofted through its airfoil sections from a shallow pocket in the hub; a circular pattern for the other blades |
+| Propeller | Drones, RC models, light aircraft | A hub, extruded; one blade, lofted through its airfoil sections, its root extruded into the hub and filleted; a circular pattern for the other blades |
 | Marine propeller | Outboard and inboard engines, boats, ROV thrusters | The same, with Wageningen B-series blade outline and thickness, skew and rake |
-| Toroidal propeller | Quiet drone and fan propellers | Closed loops instead of blades: one loop lofted between two pockets in the hub, patterned |
+| High-speed marine propeller | Outboards and sterndrives at speed | Four raked, skewed, cupped B-series blades on a through-hub-exhaust barrel with a flared aft end, ribs and a shaft hub inside |
+| Toroidal propeller | Quiet drone and fan propellers | Closed loops instead of blades: one loop lofted between two roots extruded into the hub and filleted, patterned |
 | Toroidal marine propeller | Outboards, boats and thrusters with looped blades | The same, with wider loops sized for water |
 | Ducted fan | EDF units, cooling and blower fans | Many blades, plus a duct ring around the tips as its own body |
 | Wind turbine rotor | Small horizontal-axis wind turbines | Blades shaped by Schmitz's optimum with a round root; or one blade on its own |
@@ -27,13 +28,13 @@ and you can cancel it there. The plugin needs no file, network or settings acces
 **Requires SolidCraft 0.55.0 or later.** (Versions up to 0.2.0 of this plugin ran on 0.43.0 and
 had one command per type.)
 
-Download `propellers-0.4.0.zip` from the
+Download `propellers-0.5.0.zip` from the
 [latest release](https://github.com/bbonsen/solidcraftPropellerPlugin/releases/latest). In
 SolidCraft (desktop), open **Preferences > Plugins > Install plugin…** and pick it. It asks for
 no permissions. You can also install it from a script:
 
 ```json
-[{"command":"plugin.install","params":{"path":"propellers-0.4.0.zip"}}]
+[{"command":"plugin.install","params":{"path":"propellers-0.5.0.zip"}}]
 ```
 
 To upgrade an earlier version by script, add `"replace": true`.
@@ -44,7 +45,7 @@ The plugin has one entry, `propeller`, placed in the Model tab (a `ribbon` slot 
 SolidCraft shows it there in a group named for the plugin, with the plugin's icon, and in the
 Plugins menu. The dialog is declared with SolidCraft's form annotations:
 
-- **Type** is a drop-down of the six types, each with its picture (`x-solidcraft-icon` on each
+- **Type** is a drop-down of the seven types, each with its picture (`x-solidcraft-icon` on each
   option).
 - Every other field shows only for the types that use it (`x-solidcraft-visible-when`), so a
   marine propeller asks for area ratio, skew and rake, and a wind turbine for its tip speed
@@ -123,34 +124,27 @@ are lofted into one blade, and the tip ends in a short flat face at the tip chor
 
 At the root, the blade starts as a rounded oval shank (the turbine's is round) and blends into
 the airfoil over the first eighth or so of the span, as real blades do. (A marine propeller's
-shank is narrower, 30% of its wide root chord, and blends over 30% of the span.) The shank grows
-from a shallow **pocket** cut into the hub: the blade's loft starts on the pocket's flat floor, a
-little inside the hub's radius, so nothing stands proud of the hub. The pocket is there for
-SolidCraft's kernel: a lofted root crossing the hub's cylinder is an intersection it often
-refuses ("extremely small radius of curvature"), while a loft starting on a plane is reliable.
-The pocket is only as big as the root needs, and the hub runs on past it at both ends, so the
-hub stays a round cylinder: seen from the front it is a full circle, and the filleted root fills
-most of its pocket.
+shank is narrower, 30% of its wide root chord, and blends over 30% of the span.)
 
-![A marine propeller's blade roots filleting into the hub](preview-root-fillet.png)
+**Root and fillet.** The hub is a plain round cylinder. The blade's loft stops just outside it,
+on a plane square to the blade that stands clear of the hub by one and a half fillet radii. From
+there the root section is extruded straight in, into the hub, and a fillet rounds the edge where
+that extrusion meets the hub's cylinder. The extrusion's profile is the root outline as one
+smooth closed spline, so it meets the hub in a single smooth edge that SolidCraft's fillet can
+follow (a polyline root's creases defeat it), and the loft's first section lies inside it on the
+same plane.
 
-**Root fillet.** The root fillets smoothly into the hub: just above the pocket floor, the blade
-flares out along a quarter circle, widest where it meets the floor and back to the plain shank one
-fillet radius up. The radius is `root_fillet` times the root's thickness (0.5 by default; 0 for
-none). The flare is part of the blade's loft, built from extra sections whose outlines are the
-root's pushed outward, rather than a separate fillet feature. SolidCraft's fillet command cannot
-round a polyline root's creased edge, and on 0.55 a spline root does not loft reliably. The
-flared base also reaches a little way into the hub, so the blade and hub overlap and join
-cleanly. Above the fillet, a few more sections at gradually growing spacing lead to the blade's
-regular stations, so the loft does not overshoot.
+![A marine propeller's blade roots, extruded into the round hub and filleted](preview-root-fillet.png)
 
-The fillet makes the root's footprint wider, so an automatic hub grows (up to 1.4 times its
-usual size) until each pocket's floor spans at most 60% of its radius, so the pockets stay
-shallow. If even that is too small, the fillet is made smaller to fit; the reply gives the radius
-used (`root_fillet_mm`).
+The fillet's radius is `root_fillet` times the root's thickness (0.5 by default; 0 for none, which
+leaves the extrusion's sharp edge), no bigger than the hub can take; the reply gives the radius
+used (`root_fillet_mm`). Why this construction: a loft that itself crosses the hub's cylinder is
+an intersection SolidCraft's kernel often refuses ("extremely small radius of curvature"), while
+a straight extrusion meets the cylinder cleanly. Above the loft's first section, a few more at
+gradually growing spacing lead to the blade's regular stations, so the loft does not overshoot.
 
-The first blade points along +X; a circular pattern of its pocket and its loft about Z makes the
-others and joins them to the hub.
+The first blade points along +X; a circular pattern of its root extrusion, its loft and its root
+fillet about Z makes the others and joins them to the hub.
 
 The sections are placed on planes rather than wrapped on cylinders; for a narrow blade the
 difference is tiny. For very wide blades close to the hub (a marine propeller with a high area
@@ -199,6 +193,41 @@ chord is greatest at about 0.6 R and rounds off towards the tip like √(1 − r
 stops at 0.99 R with a short flat tip. Sections are stacked at mid-chord. Pitch is constant.
 The B-series tip is very thin; sections are kept at least 5% thick, since a sharper leading edge
 is more than the kernel's checks (or a printer) will take.
+
+## High-speed marine propeller (type `marine-high-speed`)
+
+![A four-bladed high-speed marine propeller on a through-hub-exhaust barrel](preview-marine-high-speed.png)
+
+The kind of stainless propeller fitted to outboards and sterndrives running fast: wide, heavily
+raked and skewed blades with a cupped trailing edge, on a long barrel that the engine's exhaust
+runs through.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `blades` | 4 | 2–7 |
+| `diameter` | 356 | mm (14 in) |
+| `pitch` | 483 | mm (19 in) |
+| `rotation` | right | As for the marine propeller |
+| `area_ratio` | 0.8 | Expanded area ratio |
+| `skew` | 25 | Degrees |
+| `rake` | 15 | Degrees of aft rake |
+| `cup` | 1.5 | Trailing edge cup, % of the chord: the last 20% of each section bends towards the pressure face, as a high-speed propeller's cupped trailing edge does |
+| `camber`, `thickness_scale` | 2, 1 | As for the marine propeller |
+| `hub_diameter` | 0 | The barrel's diameter; 0 = 30% of the diameter |
+| `exhaust_diameter` | 0 | The exhaust passage through the barrel; 0 = 72% of the barrel's diameter |
+| `shaft_hub_diameter` | 0 | The hub for the shaft inside the barrel; 0 = 35% of the exhaust passage, at least the bore + 6 mm |
+| `bore` | 22 | The shaft hub's bore, mm |
+| `flare` | 0.12 | How far the barrel flares out at its aft end, as a fraction of its radius |
+
+The blades are the marine propeller's (Wageningen B-series outline and thickness) with the cup
+added. The barrel is revolved from its profile: a tube round the exhaust passage, chamfered at
+the front, at least 0.9 times its diameter long, flaring out over its last stretch aft. Inside
+it, three ribs hold the shaft hub. The blade roots are extruded into the barrel's wall, not into
+the exhaust passage, and filleted where they meet it. Everything is one body.
+
+The barrel's wall must be thick enough for the blade roots; the plugin says which input to change
+if it is not. Real propellers of this kind fit their shaft through a rubber or plastic hub
+insert with splines; the shaft hub here is a plain bore to fit one to.
 
 ## Wind turbine rotor (type `wind-turbine`)
 
@@ -292,11 +321,11 @@ How the loop is drawn:
   two faces swap sides: the face on top of the leading arm is underneath on the trailing arm. A
   cambered airfoil would be cambered the wrong way on one of them, so the loop has no `camber`
   input.
-- **Both roots stand in pockets** cut into the hub: shallow rectangular recesses a little
-  bigger than the root, whose floors the loop's ends start on, so nothing stands proud of the
-  hub. Each end fillets into its pocket floor as a blade root does. The loop is one loft joined
-  to the hub between them. A circular pattern of the two pockets and the loop makes the other
-  loops. An automatic hub grows, up to 1.6 times its usual size, until the filleted roots fit.
+- **Both roots are built as a blade's root is:** near each root the loop is a rounded oval
+  shank, the loft stops just outside the hub, and the end section is extruded into the hub and
+  filleted. The loop is one loft joined to the hub between them. A circular pattern of the two
+  root extrusions, the loop and the root fillets makes the other loops. An automatic hub grows,
+  up to 1.6 times its usual size, until the roots fit.
 
 The plugin refuses a design whose loop roots would cross: a loop's own two roots (make `spread`
 or `axial_offset` larger, or the root chord smaller) or neighbouring loops' roots (make `spread`
@@ -317,7 +346,7 @@ neighbouring blade roots overlap at the hub.
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install wasm-tools
-./build.sh          # unit tests, manifest, component, icons: writes propellers-0.4.0.zip
+./build.sh          # unit tests, manifest, component, icons: writes propellers-0.5.0.zip
 ```
 
 `package/tests/` holds test cases for SolidCraft's own plugin test, which installs the package
@@ -326,7 +355,7 @@ SolidCraft 0.55 or later checkout built (`cargo build --release -p solidcraft-cl
 `package/` to a folder named `propellers` (the plugin's id) and run:
 
 ```bash
-solidcraft-cli plugin check propellers-0.4.0.zip
+solidcraft-cli plugin check propellers-0.5.0.zip
 solidcraft-cli plugin test path/to/propellers
 ```
 
@@ -344,13 +373,13 @@ the desktop app:
 
 - `solidcraft-cli plugin check` finds no problems in the package: the manifest, the dialog's
   conditions and defaults, the icons and the component.
-- `solidcraft-cli plugin test` passes all 15 cases in `package/tests/`: every type's defaults,
+- `solidcraft-cli plugin test` passes all 17 cases in `package/tests/`: every type's defaults,
   variants (rotation, a 13 × 19 outboard prop, a twelve-bladed fan without its duct, one turbine
-  blade, spline outlines, no root fillet and a large one) and two refusals.
-- 60 random designs, 10 of each type, through `plugin test`: 59 build. One four-loop toroidal
-  propeller with a very low pitch (148 mm, pitch 52 mm) fails when its loops are patterned,
-  because the filleted loop roots crowd each other; with `root_fillet` 0 it builds. One design
-  that 0.3.0 refused because its loop roots would cross now builds, because the hub grows to fit.
+  blade, spline outlines, no root fillet and a large one, a left-hand three-bladed high-speed
+  prop) and two refusals.
+- 70 random designs (10 of each type) through `plugin test`: all 70 build, including the
+  four-loop, very-low-pitch toroidal propeller that 0.4.0 could not pattern. The slowest design
+  takes about 76 s.
 - A unit test checks that each type's dialog defaults build exactly what the plugin builds when
   a script leaves the fields out.
 

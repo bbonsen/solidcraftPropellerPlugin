@@ -73,6 +73,10 @@ fn icon(kind: Kind, params: serde_json::Value, blades: u32, duct: bool) -> Strin
         );
     }
     body.push_str(&circle(32.0, 32.0, scale * rotor.hub_radius));
+    // A barrel's exhaust passage, seen end on.
+    if let Some(b) = &rotor.barrel {
+        body.push_str(&circle(32.0, 32.0, scale * b.exhaust_radius));
+    }
     if duct {
         body.push_str(&circle(32.0, 32.0, scale * rotor.radius * 1.1));
     }
@@ -161,6 +165,7 @@ fn main() {
         ("plugin", plugin_icon()),
         ("propeller", icon(Kind::Propeller, json!({"max_chord": 34, "root_chord": 20, "tip_chord": 14, "hub_diameter": 30}), 2, false)),
         ("marine", icon(Kind::Marine, json!({"skew": 30}), 3, false)),
+        ("marine-high-speed", icon(Kind::MarineHighSpeed, json!({"skew": 30, "hub_diameter": 130}), 4, false)),
         ("wind-turbine", icon(Kind::WindTurbine, json!({"design_cl": 0.5, "hub_diameter": 160}), 3, false)),
         ("ducted-fan", icon(Kind::DuctedFan, json!({"blades": 6, "hub_diameter": 26}), 6, true)),
         ("toroidal", toroid_icon(false, json!({"root_chord": 30, "tip_chord": 28, "hub_diameter": 44, "spread": 0.6}))),

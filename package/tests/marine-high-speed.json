@@ -1,0 +1,19 @@
+{
+  "entry": "propeller",
+  "description": "A 14 \u00d7 19 inch four-bladed high-speed propeller on a through-hub-exhaust barrel.",
+  "params": {
+    "type": "marine-high-speed"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "type": "marine-high-speed",
+        "blades": 4,
+        "rotation": "right"
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

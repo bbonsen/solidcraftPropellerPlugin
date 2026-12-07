@@ -27,6 +27,21 @@ pub struct Rotor {
     /// Only one blade (for a wind turbine blade made on its own).
     pub single_blade: bool,
     pub duct: Option<Duct>,
+    /// A through-hub-exhaust barrel instead of a solid hub (high-speed marine propellers).
+    pub barrel: Option<Barrel>,
+}
+
+/// A high-speed marine propeller's hub: a barrel the blades stand on, hollow for the engine's
+/// exhaust, flaring out at its aft end; inside it, a hub for the shaft, held by ribs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Barrel {
+    /// The exhaust passage's radius, mm (the barrel's inside).
+    pub exhaust_radius: f64,
+    /// How far the barrel flares out at its aft end, as a fraction of its radius.
+    pub flare: f64,
+    /// The shaft hub's outside radius, mm; its bore is the rotor's bore.
+    pub shaft_hub_radius: f64,
+    pub ribs: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -188,6 +203,7 @@ impl Propeller {
             hub: true,
             single_blade: false,
             duct: None,
+            barrel: None,
         })
     }
 }
@@ -257,6 +273,7 @@ impl DuctedFan {
             hub: true,
             single_blade: false,
             duct: self.duct.clone(),
+            barrel: None,
         })
     }
 }
@@ -276,6 +293,11 @@ pub struct Marine {
     pub bore: f64,
     pub camber: f64,
     pub thickness_scale: f64,
+    /// Trailing edge cup, % of the chord (0 for none).
+    pub cup: f64,
+    /// A high-speed propeller: a through-hub-exhaust barrel, with the exhaust passage's
+    /// diameter (0 = automatic), the shaft hub's diameter (0 = automatic) and the aft flare.
+    pub barrel: Option<(f64, f64, f64)>,
     pub detail: Detail,
 }
 
@@ -319,7 +341,27 @@ impl Marine {
         within("thickness_scale", self.thickness_scale, 0.3, 3.0, "")?;
         let camber = within("camber", self.camber, 0.0, 9.0, " %")? / 100.0;
         let bore = within("bore", self.bore, 0.0, 0.5 * d, " mm")?;
-        let rh = hub_radius(d, self.hub_diameter, 0.2 * d, bore)?;
+        let cup = within("cup", self.cup, 0.0, 5.0, " %")? / 100.0;
+        // A barrel is bigger than a plain hub: the exhaust runs through it.
+        let rh = hub_radius(d, self.hub_diameter, if self.barrel.is_some() { 0.3 * d } else { 0.2 * d }, bore)?;
+        let barrel = match self.barrel {
+            None => None,
+            Some((exhaust, shaft_hub, flare)) => {
+                let re = if exhaust > 0.0 { exhaust / 2.0 } else { 0.72 * rh };
+                if !(re.is_finite() && re > 0.0 && re <= 0.85 * rh) {
+                    return Err(("exhaust_diameter", format!("must be more than 0 and at most 85% of the hub diameter ({:.3} mm)", 1.7 * rh)));
+                }
+                let rs = if shaft_hub > 0.0 { shaft_hub / 2.0 } else { (0.35 * re).max(bore / 2.0 + 3.0) };
+                if !(rs.is_finite() && rs > bore / 2.0 + 0.5 && rs <= 0.75 * re) {
+                    return Err((
+                        "shaft_hub_diameter",
+                        format!("must be more than the bore + 1 mm and at most 75% of the exhaust diameter ({:.3} mm)", 1.5 * re),
+                    ));
+                }
+                let flare = within("flare", flare, 0.0, 0.4, " (fraction of the hub radius)")?;
+                Some(Barrel { exhaust_radius: re, flare, shaft_hub_radius: rs, ribs: 3 })
+            }
+        };
         self.detail.check()?;
         let r = d / 2.0;
         let xh = rh / r;
@@ -333,6 +375,7 @@ impl Marine {
                     camber,
                     camber_pos: 0.5,
                     pivot: 0.5,
+                    cup,
                     // Skew back (against the direction of travel), growing as the square of the
                     // distance from the hub; rake aft (towards -Z, downstream).
                     skew: -ri * skew * u * u,
@@ -346,7 +389,13 @@ impl Marine {
         // folds the loft).
         standard_shank(&mut stations, MARINE_TIP * r - rh, 0.3, 0.3);
         Ok(Rotor {
-            name: format!("Marine propeller {}x{} {}-blade", fmt(d), fmt(pitch), self.blades),
+            name: format!(
+                "{} {}x{} {}-blade",
+                if barrel.is_some() { "High-speed marine propeller" } else { "Marine propeller" },
+                fmt(d),
+                fmt(pitch),
+                self.blades
+            ),
             blades: self.blades,
             radius: r,
             hub_radius: rh,
@@ -360,6 +409,7 @@ impl Marine {
             hub: true,
             single_blade: false,
             duct: None,
+            barrel,
         })
     }
 }
@@ -450,6 +500,7 @@ impl WindTurbine {
             hub: !self.blade_only,
             single_blade: self.blade_only,
             duct: None,
+            barrel: None,
         })
     }
 }
@@ -492,6 +543,8 @@ mod tests {
             bore: 0.0,
             camber: 0.0,
             thickness_scale: 1.0,
+            cup: 0.0,
+            barrel: None,
             detail: detail(),
         };
         // Published c·Z/(D·EAR) at 0.6 R is 2.187.
