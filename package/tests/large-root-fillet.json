@@ -1,0 +1,19 @@
+{
+  "entry": "propeller",
+  "description": "A fillet as big as the root is thick.",
+  "params": {
+    "type": "propeller",
+    "blades": 3,
+    "root_fillet": 1.0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "type": "propeller"
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

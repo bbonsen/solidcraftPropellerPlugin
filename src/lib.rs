@@ -7,7 +7,7 @@ pub mod blade;
 pub mod design;
 pub mod toroid;
 
-use blade::{bounds, placed, self_intersects, Station};
+use blade::{bounds, fillet_offset, offset_outline, placed, self_intersects, Station, FILLET_HEIGHTS};
 use design::{pitch_at_75, Detail, Duct, DuctedFan, Marine, Propeller, Rotor, WindTurbine};
 use serde_json::{json, Value};
 use std::f64::consts::PI;
@@ -336,10 +336,10 @@ fn ring(host: &mut dyn Host, name: &str, body: &str, z: f64, outer: f64, inner: 
 }
 
 /// Build a rotor. Every check runs before the first command.
-pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve) -> Result<Value, Failure> {
+pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve, fillet: f64) -> Result<Value, Failure> {
     let n = rotor.points;
     let te = rotor.trailing_edge;
-    let sections: Vec<Vec<[f64; 2]>> = rotor.stations.iter().map(|s| placed(s, n, te, rotor.suction_up, rotor.mirror)).collect();
+    let mut sections: Vec<Vec<[f64; 2]>> = rotor.stations.iter().map(|s| placed(s, n, te, rotor.suction_up, rotor.mirror)).collect();
     for (s, pts) in rotor.stations.iter().zip(&sections) {
         if self_intersects(pts) {
             return Err(Failure::Input(
@@ -351,7 +351,6 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve) -> Result<V
             ));
         }
     }
-    let rh = rotor.hub_radius;
     // Each blade stands on a flat cut into the hub, like the flat on a motor shaft, and its loft
     // starts on that flat face. A lofted root crossing the hub's cylinder gives SolidCraft's
     // kernel a near-cusp it refuses; starting on a plane avoids it, and a flat cut into the hub
@@ -360,9 +359,37 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve) -> Result<V
     let mut flat = None;
     let mut w = 0.0;
     let mut hub_z = (0.0, 0.0);
-    let mut lofted: Vec<(f64, usize)> = Vec::with_capacity(sections.len());
-    if rotor.hub {
+    let mut lofted: Vec<(f64, usize)> = Vec::with_capacity(sections.len() + FILLET_HEIGHTS.len());
+    // The root fillet: sections just above the hub face, the root outline pushed out along a
+    // quarter circle of radius `r_f` (a fraction `fillet` of the root's thickness), so the blade
+    // flares into the hub. (heights above the face, as fractions of r_f, and section indices.)
+    let s0 = &rotor.stations[0];
+    let root_thickness = if s0.round >= 1.0 && s0.round_thickness > 0.0 { s0.round_thickness } else { s0.thickness * s0.chord };
+    let rh = rotor.hub_radius;
+    let r_f = if rotor.hub {
+        // No bigger than the hub has room for: the flared root must still sit on a flat.
         let (y0, y1, z0, z1) = bounds(&sections[0]);
+        let wy = y0.abs().max(y1.abs()) + 0.06 * (z1 - z0).max(y1 - y0);
+        let room = ((0.9 * rh - 0.02 * rh) / 1.15 - wy) / 1.06;
+        (fillet * root_thickness).min(room.max(0.0))
+    } else {
+        0.0
+    };
+    let mut flare: Vec<(f64, usize)> = Vec::new();
+    if r_f > 0.0 {
+        for h in FILLET_HEIGHTS.iter().take(FILLET_HEIGHTS.len() - 1) {
+            let pts = offset_outline(&sections[0], fillet_offset(r_f, h * r_f));
+            if self_intersects(&pts) {
+                return Err(Failure::Input("root_fillet", "the root fillet folds the root's outline: make it smaller".into()));
+            }
+            sections.push(pts);
+            flare.push((*h, sections.len() - 1));
+        }
+    }
+    // The widest section at the root, which the flat must hold.
+    let widest = flare.first().map_or(0, |f| f.1);
+    if rotor.hub {
+        let (y0, y1, z0, z1) = bounds(&sections[widest]);
         let m = 0.06 * (z1 - z0).max(y1 - y0);
         let (z0, z1) = (z0 - m, z1 + m);
         // The flat is a little wider than the root, so the root sits wholly on it.
@@ -401,10 +428,38 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve) -> Result<V
         hub_z = (mid - len / 2.0, mid + len / 2.0);
         // The loft starts with the root section on the flat and goes on from the first station
         // clear of it.
-        lofted.push((a, 0));
+        // The flared base also reaches a little way down into the hub, so the blade and the hub
+        // overlap and the union crosses the flat cleanly: a fillet tangent to the flat would
+        // only touch it, which SolidCraft's boolean refuses.
+        if let Some(&(_, base)) = flare.first() {
+            let e = (0.3 * r_f).min(0.5 * (a - (rotor.bore / 2.0 + 0.25 * (rh - rotor.bore / 2.0))).max(0.0));
+            if e > 0.0 {
+                lofted.push((a - e, base));
+            }
+        }
+        for &(h, i) in &flare {
+            lofted.push((a + h * r_f, i));
+        }
+        lofted.push((a + r_f, 0));
         let last = rotor.stations.len() - 1;
-        let clear = rh + 0.03 * (rotor.radius - rh);
-        lofted.extend(rotor.stations.iter().enumerate().skip(1).filter(|(i, s)| *i == last || s.r > clear).map(|(i, s)| (s.r, i)));
+        let clear = (rh + 0.03 * (rotor.radius - rh)).max(a + r_f + 0.03 * (rotor.radius - rh));
+        let next = rotor.stations.iter().enumerate().skip(1).find(|(i, s)| *i == last || s.r > clear).map(|(i, _)| i).unwrap_or(last);
+        if r_f > 0.0 {
+            // From the fillet's top to the next station, sections whose spacing doubles each
+            // time, so the loft's spacing grows gradually and it does not overshoot into the hub.
+            let (start, end) = (a + r_f, rotor.stations[next].r);
+            let mut step = 0.52 * r_f;
+            let mut r = start + step;
+            while r < end - step && lofted.len() < 40 {
+                let t = (r - start) / (end - start);
+                let st = blade::lerp_station(&Station { r: start, ..rotor.stations[0].clone() }, &rotor.stations[next], t);
+                sections.push(placed(&st, n, te, rotor.suction_up, rotor.mirror));
+                lofted.push((r, sections.len() - 1));
+                step *= 2.0;
+                r += step;
+            }
+        }
+        lofted.extend(rotor.stations.iter().enumerate().skip(next).filter(|(i, s)| *i == last || s.r > clear).map(|(i, s)| (s.r, i)));
         if rotor.stations[last].r <= clear || lofted.len() < 3 {
             return Err(Failure::Input("hub_diameter", "the blade roots are too wide for this hub: make the hub larger or the root chord smaller".into()));
         }
@@ -538,6 +593,7 @@ pub fn build_rotor(host: &mut dyn Host, rotor: &Rotor, curve: Curve) -> Result<V
         "sections": table,
         "section_points": 2 * n + 1,
         "axis_note": "the rotor turns about the Z axis through the origin; blade 1 points along +X",
+        "root_fillet_mm": r_f,
         "warnings": warnings,
     });
     if rotor.hub {
@@ -576,6 +632,7 @@ pub fn toroid_design(marine: bool, p: &Value) -> Result<toroid::Toroid, Failure>
         points: int(p, "section_points", 14)?,
         trailing_edge: num(p, "trailing_edge", if marine { 0.5 } else { 0.3 })?,
         mirror,
+        fillet: num(p, "root_fillet", 0.5)?,
     })
 }
 
@@ -678,6 +735,19 @@ pub fn run_entry(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Val
     Ok(out)
 }
 
+/// The half-width of the flat a rotor's blade roots need on its hub (with their fillet), as
+/// `build_rotor` works it out.
+fn flat_half_width(rotor: &Rotor, fillet: f64) -> f64 {
+    let s0 = &rotor.stations[0];
+    let root = placed(s0, rotor.points, rotor.trailing_edge, rotor.suction_up, rotor.mirror);
+    let thick = if s0.round >= 1.0 && s0.round_thickness > 0.0 { s0.round_thickness } else { s0.thickness * s0.chord };
+    let r_f = fillet * thick;
+    let widest = if r_f > 0.0 { offset_outline(&root, fillet_offset(r_f, 0.0)) } else { root };
+    let (y0, y1, z0, z1) = bounds(&widest);
+    let m = 0.06 * (z1 - z0).max(y1 - y0);
+    1.15 * (y0.abs().max(y1.abs()) + m) + 0.02 * rotor.hub_radius
+}
+
 /// Build one kind of rotor. `params` is the entry's JSON input.
 pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, Failure> {
     // Polyline by default: SolidCraft 0.55's kernel lofts polyline sections far faster than
@@ -687,11 +757,45 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
         _ => Curve::Spline,
     };
     if matches!(kind, Kind::Toroidal | Kind::ToroidalMarine) {
-        let t = toroid_design(kind == Kind::ToroidalMarine, params)?;
+        let mut t = toroid_design(kind == Kind::ToroidalMarine, params)?;
+        // An automatic hub grows, up to 1.6 times its usual size, until the loops' filleted roots
+        // fit on it without crowding each other.
+        if t.hub_diameter == 0.0 {
+            let usual = t.diameter * if t.marine { 0.24 } else { 0.12 };
+            for k in 1..=6 {
+                match t.design() {
+                    Err(("spread" | "hub_diameter", _)) => t.hub_diameter = usual * 1.6f64.powf(f64::from(k) / 6.0),
+                    _ => break,
+                }
+            }
+            if t.design().is_err() {
+                t.hub_diameter = 0.0;
+            }
+        }
         return build_toroid(host, &t, curve);
     }
-    let (rotor, facts) = design(kind, params)?;
-    let mut out = build_rotor(host, &rotor, curve)?;
+    let fillet = num(params, "root_fillet", 0.5)?;
+    if !(0.0..=1.5).contains(&fillet) {
+        return Err(Failure::Input("root_fillet", "must be 0 (none) to 1.5 times the root's thickness".into()));
+    }
+    let (mut rotor, mut facts) = design(kind, params)?;
+    // An automatic hub grows until each blade's flat (with its fillet) takes at most 60% of the
+    // hub's radius, so the hub stays round between the blades, within a limit.
+    if rotor.hub && num(params, "hub_diameter", 0.0)? == 0.0 {
+        let mut params = params.clone();
+        // At most 1.4 times the type's usual hub: past that, the fillet shrinks to fit instead
+        // (a bigger marine hub moves the root out to where the blade is wider still).
+        let limit = 1.4 * rotor.hub_radius;
+        for _ in 0..4 {
+            let need = (flat_half_width(&rotor, fillet) / 0.6).min(limit);
+            if need <= rotor.hub_radius * 1.001 {
+                break;
+            }
+            params["hub_diameter"] = json!((2.0 * need * 10.0).ceil() / 10.0);
+            (rotor, facts) = design(kind, &params)?;
+        }
+    }
+    let mut out = build_rotor(host, &rotor, curve, fillet)?;
     if let (Some(o), Value::Object(f)) = (out.as_object_mut(), facts) {
         o.extend(f);
     }
@@ -800,7 +904,8 @@ mod tests {
             // Both pads and the loop are patterned.
             assert_eq!(pattern["features"].as_array().map(Vec::len), Some(3));
             let loft = &h.0.iter().find(|(c, _)| c == "solid.loft").unwrap_or_else(|| panic!("{kind:?}")).1;
-            assert_eq!(loft["sections"].as_array().map(Vec::len), Some(25));
+            // 25 round the loop, plus each end's fillet sections.
+            assert!(loft["sections"].as_array().map_or(0, Vec::len) > 25);
             assert_eq!(loft["operation"], json!("join"));
             assert_eq!(out["loops"], json!(3));
             assert!(h.0.len() + 8 < MAX_HOST_CALLS, "{kind:?}: {} calls", h.0.len());
@@ -820,20 +925,30 @@ mod tests {
         // The flat, sketched and cut into the hub, then the sections, the loft, the pattern.
         assert_eq!(&cmds[5..9], ["sketch.create", "sketch.line", "sketch.finish", "solid.extrude"]);
         assert_eq!(h.0[8].1["operation"], json!("cut"));
-        // The first section stands on the flat, inside the hub's radius.
-        let first = &h.0[9].1["plane"]["origin"][0];
-        assert!(first.as_f64().unwrap() < 7.62, "{first}");
+        // The flat's distance from the axis, and the loft's first sections: the flared base a
+        // little inside it (overlapping the hub), then on it, then rising through the fillet.
+        let flat = h.0[5].1["plane"]["origin"][0].as_f64().unwrap();
+        let radii: Vec<f64> =
+            h.0.iter()
+                .filter(|(c, a)| c == "sketch.create" && a["name"].as_str().is_some_and(|n| n.contains("section")))
+                .map(|(_, a)| a["plane"]["origin"][0].as_f64().unwrap())
+                .collect();
+        assert!(radii[0] < flat && (radii[1] - flat).abs() < 1e-6, "{flat} {radii:?}");
+        assert!(radii.windows(2).all(|w| w[1] > w[0]), "{radii:?}");
         // Each section: a sketch with one closed polyline (the default outline).
         let one = ["sketch.create", "sketch.line", "sketch.finish"];
         assert_eq!(&cmds[9..12], one);
         assert_eq!(h.0[10].1["closed"], json!(true));
         let loft = &h.0[cmds.len() - 2].1;
         let sections = loft["sections"].as_array().map_or(0, Vec::len);
-        assert!((4..=5).contains(&sections), "{sections}");
+        assert_eq!(sections, radii.len());
         assert_eq!(cmds.len(), 9 + sections * 3 + 2);
         assert_eq!(loft["operation"], json!("join"));
         let pattern = &h.0[cmds.len() - 1].1;
         assert_eq!(pattern["features"], json!([h.0[8].1["name"], loft["name"]]));
+        // Without a fillet the loft starts on the flat.
+        let (h, _) = run(Kind::Propeller, json!({"sections": 5, "root_fillet": 0}));
+        assert!((h.0[9].1["plane"]["origin"][0].as_f64().unwrap() - h.0[5].1["plane"]["origin"][0].as_f64().unwrap()).abs() < 1e-6);
     }
 
     #[test]

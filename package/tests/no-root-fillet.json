@@ -1,0 +1,18 @@
+{
+  "entry": "propeller",
+  "description": "Blades without root fillets start straight on their flats.",
+  "params": {
+    "type": "marine",
+    "root_fillet": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "type": "marine"
+      }
+    },
+    "model": {
+      "body_count": 1
+    }
+  }
+}

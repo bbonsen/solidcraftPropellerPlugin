@@ -9,7 +9,7 @@ Needs SolidCraft 0.55.0 or later for the conditions, defaults, pictures and the 
 import json
 import os
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 # The types, in the order the dialog offers them: (value, title, icon).
 TYPES = [
@@ -147,6 +147,7 @@ P["hub_diameter"] = field(num("Hub diameter (mm, 0 = auto)", 0), HUBBED, {t: 0 f
 P["hub_length"] = field(num("Hub length (mm, 0 = auto)", 0), HUBBED, {t: 0 for t in ALL}, visible=hub_on)
 P["bore"] = field(num("Bore diameter (mm, 0 = none)", 0), HUBBED,
                   {"propeller": 5, "marine": 0, "toroidal": 5, "toroidal-marine": 0, "ducted-fan": 2, "wind-turbine": 0}, visible=hub_on)
+P["root_fillet"] = field(num("Root fillet (× root thickness, 0 = none)", 0, 1.5), HUBBED, {t: 0.5 for t in ALL}, visible=hub_on)
 
 # Reply-only figures.
 P["rpm"] = field(num("RPM, for the reply (0 = none)", 0), ["propeller"], {"propeller": 0}, section="Reply")

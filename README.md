@@ -30,13 +30,13 @@ and you can cancel it there. The plugin needs no file, network or settings acces
 **Requires SolidCraft 0.55.0 or later.** (Versions up to 0.2.0 of this plugin ran on 0.43.0 and
 had one command per type.)
 
-Download `propellers-0.3.0.zip` from the
+Download `propellers-0.4.0.zip` from the
 [latest release](https://github.com/bbonsen/solidcraftPropellerPlugin/releases/latest). In
 SolidCraft (desktop), open **Preferences > Plugins > Install plugin…** and pick it. It asks for
 no permissions. You can also install it from a script:
 
 ```json
-[{"command":"plugin.install","params":{"path":"propellers-0.3.0.zip"}}]
+[{"command":"plugin.install","params":{"path":"propellers-0.4.0.zip"}}]
 ```
 
 To upgrade an earlier version by script, add `"replace": true`.
@@ -108,6 +108,7 @@ light and dark themes. `solidcraft-cli plugin check` checks them.
 | `trailing_edge` | The thinnest the trailing edge may be, mm. Real trailing edges are nearly sharp; 3D printing and casting need some thickness |
 | `sections` | Airfoil sections per blade (or round a loop), 4–45. More follow the blade's shape more closely; the loft gets heavier |
 | `section_points` | Points on each side of a section, 6–60 |
+| `root_fillet` | Root fillet radius as a fraction of the root's thickness, 0–1.5 (0.5; 0 = none): see below |
 | `section_curve` | `polyline` (the default) or `spline`: see below |
 
 **Section outline.** Each section is drawn as a closed polyline by default. SolidCraft 0.55's
@@ -130,6 +131,23 @@ face, a little inside the hub's radius, so nothing stands proud of the hub. The 
 for SolidCraft's kernel: a lofted root crossing the hub's cylinder is an intersection it often
 refuses ("extremely small radius of curvature"), while a loft starting on a plane is reliable.
 The flat is only as wide as the root needs, a little over the shank's width.
+
+![A marine propeller's blade roots filleting into their flats on the hub](preview-root-fillet.png)
+
+**Root fillet.** The root fillets smoothly into the hub: just above the flat, the blade flares
+out along a quarter circle, widest where it meets the flat and back to the plain shank one
+fillet radius up. The radius is `root_fillet` times the root's thickness (0.5 by default; 0 for
+none). The flare is part of the blade's loft, built from extra sections whose outlines are the
+root's pushed outward, rather than a separate fillet feature. SolidCraft's fillet command cannot
+round a polyline root's creased edge, and on 0.55 a spline root does not loft reliably. The
+flared base also reaches a little way into the hub, so the blade and hub overlap and join
+cleanly. Above the fillet, a few more sections at gradually growing spacing lead to the blade's
+regular stations, so the loft does not overshoot.
+
+The fillet makes the root's footprint wider, so an automatic hub grows (up to 1.4 times its
+usual size) until each flat takes at most 60% of its radius and the hub stays round between the
+blades. If even that is too small, the fillet is made smaller to fit; the reply gives the radius
+used (`root_fillet_mm`).
 
 The first blade points along +X; a circular pattern of its flat and its loft about Z makes the
 others and joins them to the hub.
@@ -276,8 +294,9 @@ How the loop is drawn:
   input.
 - **Both roots stand in pockets** cut into the hub: shallow rectangular recesses a little
   bigger than the root, whose floors the loop's ends start on, so nothing stands proud of the
-  hub. The loop is one loft joined to the hub between them. A circular pattern of the two
-  pockets and the loop makes the other loops.
+  hub. Each end fillets into its pocket floor as a blade root does. The loop is one loft joined
+  to the hub between them. A circular pattern of the two pockets and the loop makes the other
+  loops. An automatic hub grows, up to 1.6 times its usual size, until the filleted roots fit.
 
 The plugin refuses a design whose loop roots would cross: a loop's own two roots (make `spread`
 or `axial_offset` larger, or the root chord smaller) or neighbouring loops' roots (make `spread`
@@ -298,7 +317,7 @@ neighbouring blade roots overlap at the hub.
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install wasm-tools
-./build.sh          # unit tests, manifest, component, icons: writes propellers-0.3.0.zip
+./build.sh          # unit tests, manifest, component, icons: writes propellers-0.4.0.zip
 ```
 
 `package/tests/` holds test cases for SolidCraft's own plugin test, which installs the package
@@ -307,7 +326,7 @@ SolidCraft 0.55 or later checkout built (`cargo build --release -p solidcraft-cl
 `package/` to a folder named `propellers` (the plugin's id) and run:
 
 ```bash
-solidcraft-cli plugin check propellers-0.3.0.zip
+solidcraft-cli plugin check propellers-0.4.0.zip
 solidcraft-cli plugin test path/to/propellers
 ```
 
@@ -320,25 +339,26 @@ would run as a SolidCraft command script, which `solidcraft-cli run` and
 
 ## Status
 
-Tested with SolidCraft's own headless CLI and kernel, on **0.55.0** (the minimum) and 0.57.0, but
-not yet in the desktop app:
+Tested with SolidCraft's own headless CLI and kernel on **0.55.0** (the minimum), but not yet in
+the desktop app:
 
-- `solidcraft-cli plugin check` finds no problems in the package on both versions: the manifest,
-  the dialog's conditions and defaults, the icons and the component.
-- `solidcraft-cli plugin test` passes all 13 cases in `package/tests/` on both: every type's
-  defaults, variants (rotation, a 13 × 19 outboard prop, a twelve-bladed fan without its duct, one
-  turbine blade, spline outlines) and two refusals.
-- 60 random designs, 10 of each type, through `plugin test`. On 0.55.0: 58 built, 1 was refused
-  correctly (its loop roots would cross), and 1 thick-rooted marine propeller folded its loft.
-  Marine propellers now default to 20 sections, which builds it and the earlier marine failures:
-  all 20 random marine and toroidal-marine designs then pass on 0.55.0.
+- `solidcraft-cli plugin check` finds no problems in the package: the manifest, the dialog's
+  conditions and defaults, the icons and the component.
+- `solidcraft-cli plugin test` passes all 15 cases in `package/tests/`: every type's defaults,
+  variants (rotation, a 13 × 19 outboard prop, a twelve-bladed fan without its duct, one turbine
+  blade, spline outlines, no root fillet and a large one) and two refusals.
+- 60 random designs, 10 of each type, through `plugin test`: 59 build. One four-loop toroidal
+  propeller with a very low pitch (148 mm, pitch 52 mm) fails when its loops are patterned,
+  because the filleted loop roots crowd each other; with `root_fillet` 0 it builds. One design
+  that 0.3.0 refused because its loop roots would cross now builds, because the hub grows to fit.
 - A unit test checks that each type's dialog defaults build exactly what the plugin builds when
   a script leaves the fields out.
 
-On 0.55.0 a run takes about 1–15 s, and up to about 35 s for large many-bladed marine propellers
-(0.57.0 is several times faster). The entry runs as a job, so the kernel's time does not count
-against the plugin's limits, and the operations panel shows its progress. If a thick-rooted
-marine propeller fails with "Control Net doubles back", raise **Sections per blade** under Detail.
+On 0.55.0 a run takes about 1–30 s, and up to about 75 s for large toroidal and many-bladed
+marine propellers (newer SolidCraft versions are several times faster). The entry runs as a job,
+so the kernel's time does not count against the plugin's limits, and the operations panel shows
+its progress. If a design fails in SolidCraft's kernel, lower **Root fillet** (or set it to 0),
+or for a thick-rooted marine propeller raise **Sections per blade**.
 
 ## License
 
