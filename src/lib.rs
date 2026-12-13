@@ -351,6 +351,13 @@ fn ring(host: &mut dyn Host, name: &str, body: &str, z: f64, outer: f64, inner: 
 /// A through-hub-exhaust barrel (`body`, new): revolved from its profile, a tube of radius `rh`
 /// from `z.0` to `z.1` round the exhaust passage, chamfered at the front and flaring out aft of
 /// `z.0`; inside it, ribs holding a shaft hub with the bore.
+/// Where a barrel's ribs start: halfway between the bore and the shaft hub's outside, so they
+/// overlap the hub's wall and never reach into the bore.
+fn rib_root(bore: f64, shaft_hub_radius: f64) -> f64 {
+    let rb = (bore / 2.0).max(0.0);
+    rb + 0.5 * (shaft_hub_radius - rb)
+}
+
 fn barrel(host: &mut dyn Host, body: &str, b: &Barrel, rh: f64, bore: f64, z: (f64, f64)) -> Result<(), Failure> {
     let re = b.exhaust_radius;
     let (front, aft) = (z.1, z.0);
@@ -370,11 +377,12 @@ fn barrel(host: &mut dyn Host, body: &str, b: &Barrel, rh: f64, bore: f64, z: (f
     host.run("sketch.line", json!({"points": pts, "closed": true}))?;
     host.run("sketch.finish", json!({}))?;
     host.run("solid.revolve", json!({"sketch": name, "axis": "Z", "operation": "new", "body_name": body, "name": format!("{body} barrel")}))?;
-    // The ribs: from inside the shaft hub out into the barrel's wall, the length of the blades'
-    // roots, one sketched and the others patterned.
+    // The ribs: from halfway through the shaft hub's wall out into the barrel's wall, the length
+    // of the blades' roots, one sketched and the others patterned. Starting inside the wall, not
+    // the hub's middle, keeps them out of the bore while still overlapping the hub for the join.
     let rs = b.shaft_hub_radius;
     let t = (0.12 * re).max(1.5);
-    let (r0, r1) = (0.6 * rs, re + 0.4 * (rh - re));
+    let (r0, r1) = (rib_root(bore, rs), re + 0.4 * (rh - re));
     let rib = format!("{body} rib");
     host.run("sketch.create", json!({"plane": "XY", "name": rib, "offset": round(aft)}))?;
     host.run("sketch.line", json!({"points": [pt2([r0, -t / 2.0]), pt2([r1, -t / 2.0]), pt2([r1, t / 2.0]), pt2([r0, t / 2.0])], "closed": true}))?;
@@ -921,6 +929,29 @@ mod tests {
 
     fn count(h: &Fake, c: &str) -> usize {
         h.0.iter().filter(|(n, _)| n == c).count()
+    }
+
+    /// The barrel's ribs start inside the shaft hub's wall: they overlap the hub ring, so they
+    /// join, and stay out of the bore, so the shaft fits (bbonsen/solidcraftPropellerPlugin#2).
+    #[test]
+    fn barrel_ribs_leave_the_bore_clear() {
+        for p in [
+            json!({}),
+            json!({"bore": 30, "shaft_hub_diameter": 34}),
+            json!({"bore": 12, "shaft_hub_diameter": 40, "blades": 3}),
+            json!({"bore": 0}),
+        ] {
+            let (h, r) = run(Kind::MarineHighSpeed, p.clone());
+            r.unwrap_or_else(|e| panic!("{p}: {e:?}"));
+            let at = h.0.iter().position(|(c, a)| c == "sketch.create" && a["name"].as_str().is_some_and(|n| n.ends_with(" rib"))).expect("rib sketch");
+            let rib = &h.0[at + 1].1["points"];
+            let at = h.0.iter().position(|(c, a)| c == "sketch.create" && a["name"].as_str().is_some_and(|n| n.ends_with(" shaft hub"))).expect("shaft hub sketch");
+            let d: Vec<f64> = h.0[at + 1..].iter().take_while(|(c, _)| c == "sketch.circle.center").map(|(_, a)| a["diameter"].as_f64().unwrap()).collect();
+            let (rs, rb) = (d[0] / 2.0, d.get(1).map_or(0.0, |d| d / 2.0));
+            let inner = rib.as_array().unwrap().iter().map(|q| q[0].as_f64().unwrap()).fold(f64::INFINITY, f64::min);
+            assert!(inner > rb + 0.1, "{p}: rib starts at {inner} mm, inside the {rb} mm bore radius");
+            assert!(inner < rs - 0.1, "{p}: rib starts at {inner} mm, outside the {rs} mm shaft hub");
+        }
     }
 
     #[test]

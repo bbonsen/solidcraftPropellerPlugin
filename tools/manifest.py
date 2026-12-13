@@ -9,7 +9,7 @@ Needs SolidCraft 0.55.0 or later for the conditions, defaults, pictures and the 
 import json
 import os
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 # The types, in the order the dialog offers them: (value, title, icon).
 TYPES = [

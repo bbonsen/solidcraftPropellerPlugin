@@ -28,13 +28,13 @@ and you can cancel it there. The plugin needs no file, network or settings acces
 **Requires SolidCraft 0.55.0 or later.** (Versions up to 0.2.0 of this plugin ran on 0.43.0 and
 had one command per type.)
 
-Download `propellers-0.5.0.zip` from the
+Download `propellers-0.5.1.zip` from the
 [latest release](https://github.com/bbonsen/solidcraftPropellerPlugin/releases/latest). In
 SolidCraft (desktop), open **Preferences > Plugins > Install plugin…** and pick it. It asks for
 no permissions. You can also install it from a script:
 
 ```json
-[{"command":"plugin.install","params":{"path":"propellers-0.5.0.zip"}}]
+[{"command":"plugin.install","params":{"path":"propellers-0.5.1.zip"}}]
 ```
 
 To upgrade an earlier version by script, add `"replace": true`.
@@ -224,7 +224,7 @@ runs through.
 The blades are the marine propeller's (Wageningen B-series outline and thickness) with the cup
 added. The barrel is revolved from its profile: a tube round the exhaust passage, chamfered at
 the front, at least 0.9 times its diameter long, flaring out over its last stretch aft. Inside
-it, three ribs hold the shaft hub. The blade roots are extruded into the barrel's wall, not into
+it, three ribs hold the shaft hub; they start inside the hub's wall, so the bore stays clear. The blade roots are extruded into the barrel's wall, not into
 the exhaust passage, and filleted where they meet it. Everything is one body.
 
 The barrel's wall must be thick enough for the blade roots; the plugin says which input to change
@@ -348,7 +348,7 @@ neighbouring blade roots overlap at the hub.
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install wasm-tools
-./build.sh          # unit tests, manifest, component, icons: writes propellers-0.5.0.zip
+./build.sh          # unit tests, manifest, component, icons: writes propellers-0.5.1.zip
 ```
 
 `package/tests/` holds test cases for SolidCraft's own plugin test, which installs the package
@@ -357,7 +357,7 @@ SolidCraft 0.55 or later checkout built (`cargo build --release -p solidcraft-cl
 `package/` to a folder named `propellers` (the plugin's id) and run:
 
 ```bash
-solidcraft-cli plugin check propellers-0.5.0.zip
+solidcraft-cli plugin check propellers-0.5.1.zip
 solidcraft-cli plugin test path/to/propellers
 ```
 
