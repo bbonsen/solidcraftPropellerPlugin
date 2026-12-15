@@ -348,7 +348,7 @@ neighbouring blade roots overlap at the hub.
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install wasm-tools
-./build.sh          # unit tests, manifest, component, icons: writes propellers-0.5.1.zip
+./build.sh          # unit tests, manifest, component, icons: writes propellers-<version>.zip
 ```
 
 `package/tests/` holds test cases for SolidCraft's own plugin test, which installs the package
@@ -364,6 +364,16 @@ solidcraft-cli plugin test path/to/propellers
 `cargo run --example script -- marine '{"blades": 4}' > marine.json` prints the commands a type
 would run as a SolidCraft command script, which `solidcraft-cli run` and
 `solidcraft-cli snapshot` take directly. The preview pictures were made that way.
+
+### Releasing
+
+The version is set in one place, `Cargo.toml`. To release, raise it there, add
+`release-notes/<version>.md`, and push to `main`. The **Release** workflow
+(`.github/workflows/release.yml`) then runs the unit tests, builds the package with `build.sh`,
+and publishes release `v<version>` with the zip attached and the notes as its description. It
+runs on every push to `main` but does nothing when that version's release already exists; it can
+also be started by hand from the Actions tab. It does not run SolidCraft's `plugin check` or
+`plugin test`, which need a SolidCraft build: run those before raising the version.
 
 `wit/plugin.wit` is copied unchanged from SolidCraft 0.55.0 (`crates/craft-plugin/wit/plugin.wit`,
 `craft:plugin@0.2.0`, MIT OR Apache-2.0).

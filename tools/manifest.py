@@ -8,8 +8,11 @@ Needs SolidCraft 0.55.0 or later for the conditions, defaults, pictures and the 
 """
 import json
 import os
+import tomllib
 
-VERSION = "0.5.1"
+# The version is Cargo.toml's: the one place it is set.
+with open(os.path.join(os.path.dirname(__file__), "..", "Cargo.toml"), "rb") as f:
+    VERSION = tomllib.load(f)["package"]["version"]
 
 # The types, in the order the dialog offers them: (value, title, icon).
 TYPES = [
