@@ -1,3 +1,5 @@
+![Propeller design, a SolidCraft plugin: 3D renders of a drone propeller, a marine propeller, a high-speed marine propeller, a toroidal propeller, a ducted fan and a wind turbine rotor](banner.jpg)
+
 
 
 # Propellers: a SolidCraft plugin
@@ -360,6 +362,9 @@ SolidCraft 0.55 or later checkout built (`cargo build --release -p solidcraft-cl
 solidcraft-cli plugin check propellers-0.5.1.zip
 solidcraft-cli plugin test path/to/propellers
 ```
+
+The banner at the top (`banner.jpg`) is rendered by SolidCraft itself: `tools/banner/render.sh`
+renders each type and lays the renders out beside the title.
 
 `cargo run --example script -- marine '{"blades": 4}' > marine.json` prints the commands a type
 would run as a SolidCraft command script, which `solidcraft-cli run` and
