@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rebuilds banner.jpg, the README's first picture (and the plugin overview page's display picture).
 # Renders each type with SolidCraft's own renderer, crops the renders, lays them out in
-# banner.html beside the title and the plugin icon, and screenshots that at 3200 x 1120.
+# banner.html beside the title and the plugin icon, and screenshots that at 3200 x 1800 (16:9, the shape of the plugin overview's cards).
 # Needs: a SolidCraft 0.55+ solidcraft-cli (set CLI), Python 3 with Pillow, Node with Playwright,
 # and the Inter / Inter Display and JetBrains Mono fonts.
 set -euo pipefail
@@ -41,7 +41,7 @@ const { chromium } = require('playwright');
 (async () => {
   const out = process.argv[2];
   const b = await chromium.launch();
-  const p = await b.newPage({ viewport: { width: 1600, height: 560 }, deviceScaleFactor: 2 });
+  const p = await b.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2 });
   await p.goto('file://' + out + '/banner.html');
   await (await p.$('#b')).screenshot({ path: out + '/banner.png' });
   await b.close();
