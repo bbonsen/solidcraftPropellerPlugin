@@ -377,7 +377,9 @@ The version is set in one place, `Cargo.toml`. To release, raise it there, add
 (`.github/workflows/release.yml`) then runs the unit tests, builds the package with `build.sh`,
 and publishes release `v<version>` with the zip attached and the notes as its description. It
 runs on every push to `main` but does nothing when that version's release already exists; it can
-also be started by hand from the Actions tab. It does not run SolidCraft's `plugin check` or
+also be started by hand from the Actions tab. If tag `v<version>` already exists, it must point at
+the commit being built (an annotated tag is followed to its commit), or the workflow stops
+without publishing, so a release never pairs a zip with different source. It does not run SolidCraft's `plugin check` or
 `plugin test`, which need a SolidCraft build: run those before raising the version.
 
 `wit/plugin.wit` is copied unchanged from SolidCraft 0.55.0 (`crates/craft-plugin/wit/plugin.wit`,

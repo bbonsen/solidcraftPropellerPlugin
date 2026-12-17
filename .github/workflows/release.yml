@@ -3,7 +3,8 @@
 # Runs on every push to main, on a pushed v* tag, and by hand (Actions > Release > Run workflow).
 # If release v<version> already exists it does nothing, so a release is made exactly once: when a
 # commit that raises the version in Cargo.toml reaches main. That commit must also add
-# release-notes/<version>.md, which becomes the release's description.
+# release-notes/<version>.md, which becomes the release's description. If tag v<version> already
+# exists, it must point at the commit being built: the release is never attached to other source.
 name: Release
 
 on:
@@ -46,6 +47,14 @@ jobs:
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # gh release create uses --target only to create a missing tag. If the tag already exists
+          # (pushed by hand, or left behind by a failed run), the release would point at its commit
+          # while the zip came from this checkout, so it must be this very commit.
+          tag_commit=$(.github/tag-commit.sh "$tag")
+          if [ -n "$tag_commit" ] && [ "$tag_commit" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $tag already exists at $tag_commit, not at the commit being built ($GITHUB_SHA). Release from that tag (run this workflow on it), or delete or move the tag."
+            exit 1
+          fi
           if [ ! -f "release-notes/$version.md" ]; then
             echo "::error::release-notes/$version.md is missing: add it to release $tag."
             exit 1
@@ -82,6 +91,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${{ steps.version.outputs.version }}"
+          # Checked again here: a tag pushed while the package was building is caught too.
+          tag_commit=$(.github/tag-commit.sh "v$version")
+          if [ -n "$tag_commit" ] && [ "$tag_commit" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag v$version now exists at $tag_commit, not at the commit that was built ($GITHUB_SHA). Nothing was published."
+            exit 1
+          fi
           gh release create "v$version" "propellers-$version.zip" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
